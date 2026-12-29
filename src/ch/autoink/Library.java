@@ -142,7 +142,7 @@ final class Library extends LinearLayout {
                 } }).show();
     }
 
-    private static final class Holder { ImageView paper; TextView name, time; View more; }
+    private static final class Holder { ImageView paper; TextView name, date, time; View more; }
 
     private View card(final Shelf.Note n, View old) {
         Holder h;
@@ -162,11 +162,9 @@ final class Library extends LinearLayout {
             h.name = Look.text(a, "", 16, Look.INK, Look.NAME);
             h.name.setSingleLine(true);
             h.name.setEllipsize(TextUtils.TruncateAt.END);
-            h.time = Look.text(a, "", 13, Look.SOFT, Look.TEXT);
-            h.time.setSingleLine(true);
-            h.time.setEllipsize(TextUtils.TruncateAt.END);
             words.addView(h.name);
-            words.addView(h.time);
+            words.addView(h.date = second());
+            words.addView(h.time = second());
             LayoutParams p = Look.size(0, ViewGroup.LayoutParams.WRAP_CONTENT);
             p.weight = 1;
             foot.addView(words, p);
@@ -186,7 +184,8 @@ final class Library extends LinearLayout {
         if (n == null) {
             h.paper.setImageResource(R.drawable.plus);
             h.name.setText("New note");
-            h.time.setText(folder == null ? " " : "in " + folder);
+            h.date.setText(folder == null ? "" : "in " + folder);
+            h.time.setText("");
             c.setContentDescription("New note");
             c.setOnClickListener(new OnClickListener() { public void onClick(View v) { host.newNote(folder); } });
             c.setLongClickable(false);
@@ -194,7 +193,8 @@ final class Library extends LinearLayout {
         }
         h.paper.setImageBitmap(picture(n));
         h.name.setText(n.name);
-        h.time.setText((folder == null && !n.folder.isEmpty() ? n.folder + ", " : "") + when(n.edited));
+        h.date.setText((folder == null && !n.folder.isEmpty() ? n.folder + ", " : "") + Look.date(n.created()));
+        h.time.setText("changed " + when(n.edited));
         c.setContentDescription("Note " + n.name);
         c.setOnClickListener(new OnClickListener() { public void onClick(View v) { host.openNote(n); } });
         c.setOnLongClickListener(new OnLongClickListener() { public boolean onLongClick(View v) { host.noteMenu(n); return true; } });
@@ -203,13 +203,20 @@ final class Library extends LinearLayout {
         return c;
     }
 
+    private TextView second() {
+        TextView t = Look.text(a, "", 13, Look.SOFT, Look.TEXT);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        return t;
+    }
+
     static String when(long t) {
         Calendar now = Calendar.getInstance(), then = Calendar.getInstance();
         then.setTimeInMillis(t);
         String time = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(t));
-        if (now.get(Calendar.YEAR) == then.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)) return "Today, " + time;
+        if (now.get(Calendar.YEAR) == then.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)) return "today, " + time;
         now.add(Calendar.DAY_OF_YEAR, -1);
-        if (now.get(Calendar.YEAR) == then.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)) return "Yesterday, " + time;
+        if (now.get(Calendar.YEAR) == then.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)) return "yesterday, " + time;
         return new SimpleDateFormat("d MMM, HH:mm", Locale.ENGLISH).format(new Date(t));
     }
 

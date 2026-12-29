@@ -38,14 +38,13 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
     Updater.Release update;
 
     LinearLayout panel, lassoBar, messages;
-    FrameLayout dot;
-    TextView noteName, banner, updateBar, trouble;
+    TextView noteName, noteDate, banner, updateBar, trouble;
     final View[] tools = new View[7]; // pens, highlighter, eraser, lasso
     final TextView[] lassoButtons = new TextView[4]; // cut, copy, delete, paste
-    private LinearLayout stack, wide, narrow, nameBox, toolBox, settingsBox;
+    private LinearLayout stack, wide, narrow, nameBox, toolBox;
+    private FrameLayout settingsBox;
     private HorizontalScrollView toolScroll;
-    private ImageView dotIcon;
-    private View dotBadge;
+    private View badge;
     private int tool;
     private long waitingSince;
     private boolean inkDirty;
@@ -84,7 +83,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
     @Override public Shelf shelf() { return shelf; }
 
     @Override public void newNote(String folder) {
-        String name = new SimpleDateFormat("d MMM, HH:mm", Locale.ENGLISH).format(new Date());
+        String name = new SimpleDateFormat("EEEE, HH:mm", Locale.ENGLISH).format(new Date()); // the date is kept anyway
         openNote(shelf.add(name, folder));
         saveShelf();
     }
@@ -99,9 +98,14 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
             prefs.edit().putLong("open", n.id).apply();
             ink.show(page);
         }
-        noteName.setText(n.title());
+        showName();
         showDesk(false);
-        open(true);
+        slips(true);
+    }
+
+    private void showName() {
+        noteName.setText(note.name);
+        noteDate.setText((note.folder.isEmpty() ? "" : note.folder + ", ") + Look.date(note.created()));
     }
 
     /** Saves the open note. One that was never written on disappears again. */
@@ -136,11 +140,11 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
     @Override public void shelfChanged() {
         saveShelf();
         markDirty(); // names and folders stand in the PDF
-        if (onDesk()) library.refresh(); else noteName.setText(note.title());
+        if (onDesk()) library.refresh(); else showName();
     }
 
     @Override public void noteMenu(final Shelf.Note n) {
-        new Sheet(this, n.name)
+        new Sheet(this, n.name).say("Created " + Look.date(n.created()) + ", " + Look.time(n.created()) + "\nChanged " + Library.when(n.edited))
                 .row("Rename", null, new Runnable() { public void run() {
                     Sheet.ask(MainActivity.this, "Rename note", n.name, "Rename", new Sheet.Answer() { public void is(String name) { n.name = name; n.fresh = false; shelfChanged(); } });
                 } })
@@ -176,7 +180,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
     // ---- saving on the tablet
 
     @Override public void penDown() {
-        if (localError == null) open(false);
+        if (localError == null) slips(false);
         ui.removeCallbacks(syncTask);
         if (waitingSince > 0) scheduleSync();
     }
@@ -327,8 +331,8 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
                 : "Tap to choose the Google Drive folder that Claude reads. Once is enough.");
         trouble.setVisibility(localError != null || (error != null && !lost) ? View.VISIBLE : View.GONE);
         trouble.setText(localError != null ? localError : "Drive cannot be reached at the moment. Your notes are safe on the tablet, AutoInk keeps trying.");
-        showDot();
-        if (localError != null) open(true);
+        showBadge();
+        if (localError != null) slips(true);
     }
 
     // ---- updates
@@ -353,7 +357,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
                             update = found;
                             showUpdate("Version " + found.name + " is ready. Tap to install it."
                                     + (found.news.isEmpty() ? "" : "\n" + found.news));
-                            if (asked) open(true);
+                            if (asked) slips(true);
                         } else if (asked) say(error != null ? "Could not look for an update: " + error : "This is the newest version.");
                     }
                 });
@@ -361,7 +365,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         });
     }
 
-    private void showUpdate(String text) { updateBar.setText(text); updateBar.setVisibility(View.VISIBLE); showDot(); }
+    private void showUpdate(String text) { updateBar.setText(text); updateBar.setVisibility(View.VISIBLE); showBadge(); }
 
     void installUpdate() {
         if (update == null) return;
@@ -426,18 +430,12 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
 
     // ---- the tools
 
-    /** The tools and messages over the paper. They leave when the pen comes and stay behind one small button. */
-    void open(boolean yes) {
-        Look.show(panel, yes);
-        if (!onDesk()) Look.show(messages, yes);
-        Look.show(dot, !yes);
-    }
+    /** Messages leave when the pen comes. A yellow point on the settings says that there is one, a tap there shows it again. */
+    void slips(boolean yes) { if (!onDesk()) Look.show(messages, yes); }
 
-    private void showDot() {
-        dotIcon.setImageResource(tool == ERASER ? R.drawable.eraser : tool == LASSO ? R.drawable.lasso : tool == HIGHLIGHTER ? R.drawable.highlighter : R.drawable.pen);
-        if (tool >= 0 && tool < HIGHLIGHTER) dotIcon.setColorFilter(Look.PENS[tool]); else dotIcon.clearColorFilter();
+    private void showBadge() {
         boolean message = banner.getVisibility() == View.VISIBLE || updateBar.getVisibility() == View.VISIBLE || trouble.getVisibility() == View.VISIBLE;
-        dotBadge.setVisibility(message ? View.VISIBLE : View.GONE);
+        badge.setVisibility(message ? View.VISIBLE : View.GONE);
     }
 
     void pen(int which) {
@@ -449,7 +447,6 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         if (which >= 0) ink.color = which == HIGHLIGHTER ? Look.HIGHLIGHT : Look.PENS[which];
         for (int i = 0; i < 7; i++) Look.chosen(tools[i], i == (which >= 0 ? which : which == ERASER ? 5 : 6));
         selection();
-        showDot();
     }
 
     /** The small bar over the page offers only what is possible now. */
@@ -495,7 +492,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
 
     private View tool(LinearLayout bar, int picture, String name, View.OnClickListener l) {
         ImageView v = Look.icon(this, picture, name, l);
-        bar.addView(v, Look.size(dp(46), dp(48)));
+        bar.addView(v, Look.size(dp(43), dp(44)));
         return v;
     }
 
@@ -512,7 +509,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         t.setPadding(dp(18), dp(13), dp(18), dp(13));
         t.setVisibility(View.GONE);
         if (l != null) t.setOnClickListener(l);
-        messages.addView(t, Look.margins(Look.size(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT), dp(8), dp(8), dp(8), 0));
+        messages.addView(t, Look.margins(Look.size(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT), dp(4), dp(8), dp(4), 0));
         return t;
     }
 
@@ -523,15 +520,25 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         nameBox = Look.floating(Look.row(this), 16);
         nameBox.setPadding(dp(4), 0, dp(6), 0);
         tool(nameBox, R.drawable.notes, "All notes", new View.OnClickListener() { public void onClick(View v) { showDesk(true); } });
-        noteName = Look.text(this, "", 16, Look.INK, Look.NAME);
+        LinearLayout words = Look.column(this);
+        words.setGravity(Gravity.CENTER_VERTICAL);
+        words.setPadding(dp(2), 0, dp(10), 0);
+        words.setContentDescription("This note");
+        words.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { noteMenu(note); } });
+        noteName = Look.text(this, "", 15, Look.INK, Look.NAME);
         noteName.setSingleLine(true);
         noteName.setEllipsize(TextUtils.TruncateAt.END);
         noteName.setMaxWidth(dp(176));
-        noteName.setGravity(Gravity.CENTER_VERTICAL);
-        noteName.setPadding(dp(4), 0, dp(10), 0);
-        noteName.setContentDescription("This note");
-        noteName.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { noteMenu(note); } });
-        nameBox.addView(noteName, Look.size(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)));
+        noteName.setIncludeFontPadding(false);
+        noteDate = Look.text(this, "", 12, Look.SOFT, Look.TEXT);
+        noteDate.setIncludeFontPadding(false);
+        noteDate.setSingleLine(true);
+        noteDate.setEllipsize(TextUtils.TruncateAt.END);
+        noteDate.setMaxWidth(dp(176));
+        noteDate.setPadding(0, dp(2), 0, 0);
+        words.addView(noteName, Look.size(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        words.addView(noteDate, Look.size(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        nameBox.addView(words, Look.size(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
 
         toolBox = Look.row(this);
         toolBox.setPadding(dp(6), 0, dp(6), 0);
@@ -552,8 +559,14 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         toolScroll.setClipToOutline(true);
         toolScroll.addView(toolBox);
 
-        settingsBox = Look.floating(Look.row(this), 16);
-        tool(settingsBox, R.drawable.settings, "Settings", new View.OnClickListener() { public void onClick(View v) { settings(); } });
+        settingsBox = Look.floating(new FrameLayout(this), 16);
+        ImageView gear = Look.icon(this, R.drawable.settings, "Settings", new View.OnClickListener() { public void onClick(View v) { slips(true); settings(); } });
+        settingsBox.addView(gear, new FrameLayout.LayoutParams(dp(44), dp(44)));
+        badge = new View(this);
+        badge.setBackground(Look.shape(this, Look.MARK, 6, Look.INK));
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(11), dp(11), Gravity.TOP | Gravity.RIGHT);
+        corner.topMargin = corner.rightMargin = dp(5);
+        settingsBox.addView(badge, corner);
 
         panel = Look.column(this);
         wide = Look.row(this);
@@ -597,18 +610,6 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         under.gravity = Gravity.CENTER_HORIZONTAL;
         stack.addView(lassoBar, under);
 
-        dot = Look.floating(new FrameLayout(this), 16);
-        dot.setContentDescription("Show the tools");
-        dotIcon = Look.icon(this, R.drawable.pen, null, null);
-        dot.addView(dotIcon);
-        dotBadge = new View(this);
-        dotBadge.setBackground(Look.shape(this, Look.MARK, 6, Look.INK));
-        FrameLayout.LayoutParams badge = new FrameLayout.LayoutParams(dp(11), dp(11), Gravity.TOP | Gravity.RIGHT);
-        badge.topMargin = badge.rightMargin = dp(5);
-        dot.addView(dotBadge, badge);
-        dot.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(true); } });
-        dot.setVisibility(View.GONE);
-
         library = new Library(this, this, new File(getFilesDir(), "notes"));
         library.setElevation(dp(12));
         library.setVisibility(View.GONE);
@@ -617,9 +618,6 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         root.setClipChildren(false);
         root.addView(ink);
         root.addView(stack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
-        corner.topMargin = corner.rightMargin = dp(12);
-        root.addView(dot, corner);
         root.addView(library);
         arrange();
         setContentView(root);
@@ -630,14 +628,17 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         for (View v : new View[]{nameBox, toolScroll, settingsBox}) if (v.getParent() != null) ((ViewGroup) v.getParent()).removeView(v);
         wide.removeAllViews();
         boolean one = Look.screenWidth(this) >= dp(720);
-        wide.setPadding(dp(8), dp(8), dp(8), 0);
-        narrow.setPadding(dp(8), one ? 0 : dp(8), dp(8), 0);
+        wide.setPadding(dp(4), dp(4), dp(4), 0);
+        narrow.setPadding(dp(4), one ? 0 : dp(6), dp(4), 0);
         wide.addView(nameBox);
         wide.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
         if (one) {
             wide.addView(toolScroll);
             wide.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
         } else narrow.addView(toolScroll);
+        int cell = Math.min(dp(43), (Look.screenWidth(this) - dp(56)) / 9); // in a narrow window all tools still fit
+        for (int i = 0; i < toolBox.getChildCount(); i++) if (toolBox.getChildAt(i) instanceof ImageView) toolBox.getChildAt(i).getLayoutParams().width = cell;
+        toolBox.requestLayout();
         wide.addView(settingsBox);
     }
 

@@ -11,6 +11,8 @@ final class Shelf {
         long edited;
         boolean fresh; // just made, not yet named or written on by anybody
         Note(long id, String name) { this.id = id; this.name = name; this.edited = id; }
+        /** The number of a note is the moment it was made. */
+        long created() { return id; }
         String title() { return folder.isEmpty() ? name : folder + " / " + name; }
         Note copy() { Note n = new Note(id, name); n.folder = folder; n.edited = edited; return n; }
     }

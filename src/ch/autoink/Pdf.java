@@ -42,14 +42,14 @@ final class Pdf {
                 else if (sheets.isEmpty() || (sheets.size() + count <= SHEETS && bytes + size <= BYTES)) {
                     where = "sheet " + (sheets.size() + 1) + (count > 1 ? " to " + (sheets.size() + count) : "");
                     for (int i = 0; i < count; i++)
-                        heads.add(n.title() + (count > 1 ? ", part " + (i + 1) + " of " + count : "") + ", last change " + time.format(new Date(n.edited))
+                        heads.add(n.title() + (count > 1 ? ", part " + (i + 1) + " of " + count : "") + ", created " + time.format(new Date(n.created())) + ", last change " + time.format(new Date(n.edited))
                                 + (!used.isEmpty() ? "" : count == 1 ? ", NEWEST NOTE" : i == ink.newest ? ", NEWEST NOTE, NEWEST PART" : ", NEWEST NOTE"));
                     sheets.addAll(ink.sheets);
                     used.add(n.id);
                     bytes += size;
                 }
             }
-            list.add(n.title() + ", last change " + time.format(new Date(n.edited)) + ", " + where);
+            list.add(n.title() + ", created " + time.format(new Date(n.created())) + ", last change " + time.format(new Date(n.edited)) + ", " + where);
         }
         ready.keySet().retainAll(used);
         for (int i = 0; i == 0 || i < list.size(); i += 55) {

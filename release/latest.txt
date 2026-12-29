@@ -1,4 +1,4 @@
-5
-2.0
-9d2e1aafbafb419a52088026d65475d6657f992434babac66b368c1ffc3fb4e4
-Separate notes in folders, a yellow highlighter and a new look. Your pages become notes.
+6
+2.1
+63854a4d93e1027276c42655beaf28241cca436ab7fd3f7793b0b089ce547d38
+All tools stay in view while you write. Every note shows its date.

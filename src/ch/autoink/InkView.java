@@ -260,7 +260,7 @@ final class InkView extends View {
         if (getWidth() == 0) return;
         scale = base = getWidth() / Page.W;
         page.height = Math.max(page.height, 1.5f * getHeight() / base); // paper to the edge of the screen and beyond
-        tx = 0; ty = -page.viewTop * scale;
+        tx = 0; ty = page.viewTop <= 0 ? gap() : -page.viewTop * scale; // the top of the page starts below the bar
         tiles.reset(page.strokes, base);
         clamp();
         invalidate();
@@ -273,7 +273,7 @@ final class InkView extends View {
         invalidate();
     }
 
-    private float gap() { return 64 * getResources().getDisplayMetrics().density; }
+    private float gap() { return 56 * getResources().getDisplayMetrics().density; }
 
     private void clamp() {
         float min = Math.min(base, getHeight() / Page.H);

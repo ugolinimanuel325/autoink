@@ -8,6 +8,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
+import java.text.SimpleDateFormat;
+import java.util.*;
 
 /** The look of the app in one place. What it is meant to be stands in DESIGN.md. */
 final class Look {
@@ -37,6 +39,10 @@ final class Look {
         v.setClickable(true); // nothing goes through to the paper
         return v;
     }
+
+    static String date(long t) { return new SimpleDateFormat("d MMM yyyy", Locale.ENGLISH).format(new Date(t)); }
+
+    static String time(long t) { return new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(t)); }
 
     static TextView text(Context c, String s, float size, int color, Typeface face) {
         TextView t = new TextView(c);
