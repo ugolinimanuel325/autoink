@@ -13,7 +13,7 @@ final class InkView extends View {
     interface Listener { void changed(); void penDown(); void selection(); }
 
     Listener listener;
-    int color = 0xff111111;
+    int color = Look.PENS[0];
     boolean eraser, lasso, fingerDraws, plain;
 
     private Page page = new Page(0);
@@ -46,8 +46,8 @@ final class InkView extends View {
         super(c);
         glide = new OverScroller(c);
         ink.setStyle(Paint.Style.FILL);
-        grid.setColor(0xffe9eef4);
-        dash.setColor(0xff2a5db0);
+        grid.setColor(Look.SQUARES);
+        dash.setColor(Look.BLUE);
         dash.setStyle(Paint.Style.STROKE);
     }
 
@@ -215,6 +215,24 @@ final class InkView extends View {
         if (ty != before) { hold(handX, handY); postInvalidateOnAnimation(); }
     }
 
+    /** What is held and what is being written lies in two layers around the finished ink: highlighter below, writing above. */
+    private void drawHeld(Canvas c, boolean marker) {
+        if (!dragging) return;
+        c.save();
+        c.translate(tx, ty); c.scale(scale, scale); c.translate(moveX, moveY); c.scale(zoom, zoom);
+        for (Stroke s : selected) if (s.marker() == marker) { ink.setColor(s.color); c.drawPath(Tiles.shape(s), ink); }
+        c.restore();
+    }
+
+    private void drawLive(Canvas c, boolean marker) {
+        if (live == null || live.marker() != marker) return;
+        c.save();
+        c.translate(tx, ty); c.scale(scale, scale);
+        ink.setColor(live.color);
+        c.drawPath(Tiles.path(live), ink);
+        c.restore();
+    }
+
     private void drawLasso(Canvas c) {
         dash.setStrokeWidth(4);
         dash.setPathEffect(new DashPathEffect(new float[]{16, 12}, 0));
@@ -227,20 +245,14 @@ final class InkView extends View {
             c.drawPath(p, dash);
         }
         if (selected.isEmpty()) return;
-        if (dragging) {
-            c.save();
-            c.translate(tx, ty); c.scale(scale, scale); c.translate(moveX, moveY); c.scale(zoom, zoom);
-            for (Stroke s : selected) { ink.setColor(s.color); c.drawPath(Tiles.shape(s), ink); }
-            c.restore();
-        }
         float l = tx + (zoom * box.left + moveX) * scale - 16, t = ty + (zoom * box.top + moveY) * scale - 16;
         float r = tx + (zoom * box.right + moveX) * scale + 16, b = ty + (zoom * box.bottom + moveY) * scale + 16;
-        ink.setColor(0x182a5db0);
+        ink.setColor(Look.BLUE_WASH);
         c.drawRoundRect(l, t, r, b, 12, 12, ink);
         c.drawRoundRect(l, t, r, b, 12, 12, dash);
         ink.setColor(Color.WHITE);
         c.drawCircle(r, b, handle(), ink);
-        ink.setColor(0xff2a5db0);
+        ink.setColor(Look.BLUE);
         c.drawCircle(r, b, handle() * 0.75f, ink);
     }
 
@@ -274,7 +286,7 @@ final class InkView extends View {
     }
 
     @Override protected void onDraw(Canvas c) {
-        c.drawColor(0xffc9ced6);
+        c.drawColor(Look.DESK);
         if (getWidth() == 0) return;
         boolean gliding = glide.computeScrollOffset();
         if (dragging && !resizing && away) scrollWhileHeld();
@@ -284,19 +296,16 @@ final class InkView extends View {
         c.drawColor(Color.WHITE);
         c.restore();
         if (!plain) squares(c);
+        drawHeld(c, true);
+        drawLive(c, true);
         tiles.draw(c, scale, tx, ty, getWidth(), getHeight(), page.height);
-        if (live != null) {
-            c.save();
-            c.translate(tx, ty); c.scale(scale, scale);
-            ink.setColor(live.color);
-            c.drawPath(Tiles.path(live), ink);
-            c.restore();
-        }
+        drawHeld(c, false);
+        drawLive(c, false);
         drawLasso(c);
         float h = page.height * scale;
         if ((gesture || gliding) && h > getHeight() * 1.05f) { // where we are on a long page
             float v = getHeight(), bar = Math.max(60, v * v / h), top = Math.max(0, -ty) / (h - v) * (v - bar);
-            ink.setColor(0x60405060);
+            ink.setColor(Look.INK_WASH);
             c.drawRoundRect(getWidth() - 12, top, getWidth() - 4, top + bar, 4, 4, ink);
         }
         if (gliding) postInvalidateOnAnimation();
@@ -391,7 +400,7 @@ final class InkView extends View {
         float x = (sx - tx) / scale, y = (sy - ty) / scale;
         if (drawing) {
             x = Math.max(0, Math.min(Page.W, x)); y = Math.max(0, Math.min(page.height, y));
-            live.add(x, y, pen ? 0.6f + 1.3f * Math.max(0, Math.min(1, pressure)) : 1.3f);
+            live.add(x, y, live.marker() ? 14 : pen ? 0.6f + 1.3f * Math.max(0, Math.min(1, pressure)) : 1.3f);
         } else if (erasing) {
             ArrayList<Stroke> from = erased != null ? erased : page.strokes, keep = new ArrayList<Stroke>(from.size());
             float r = Math.max(3, 12 / scale);

@@ -87,7 +87,7 @@ final class Tiles {
     private boolean touches(Stroke s, Tile t) { return touches(s, size(t.level), t.i, t.j); }
 
     private static boolean touches(Stroke s, float z, int i, int j) {
-        return s.maxX + 2 > i * z && s.minX - 2 < (i + 1) * z && s.maxY + 2 > j * z && s.minY - 2 < (j + 1) * z;
+        return s.maxX + s.pad > i * z && s.minX - s.pad < (i + 1) * z && s.maxY + s.pad > j * z && s.minY - s.pad < (j + 1) * z;
     }
 
     private void paint(Bitmap b, int level, int i, int j, Stroke s) {
@@ -95,8 +95,16 @@ final class Tiles {
         c.translate(-i * PX, -j * PX);
         float k = PX / size(level);
         c.scale(k, k);
-        ink.setColor(s.color);
-        c.drawPath(shape(s), ink);
+        lay(c, s, ink);
+    }
+
+    private static final PorterDuffXfermode UNDER = new PorterDuffXfermode(PorterDuff.Mode.DST_OVER);
+
+    /** Writing goes on top of what is there, the highlighter goes under it, whichever came first. */
+    private static void lay(Canvas c, Stroke s, Paint p) {
+        p.setColor(s.color);
+        p.setXfermode(s.marker() ? UNDER : null);
+        c.drawPath(shape(s), p);
     }
 
     static Path shape(Stroke s) {
@@ -239,6 +247,19 @@ final class Tiles {
         start();
     }
 
+    /** The upper part of a note as a small picture for the file view. */
+    static Bitmap thumbnail(ArrayList<Stroke> list, int w, int h) {
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        float k = w / Page.W;
+        c.scale(k, k);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.FILL_AND_STROKE);
+        p.setStrokeWidth(0.5f / k); // thin lines would fade at this size
+        for (Stroke s : list) if (s.minY < h / k) lay(c, s, p);
+        return b;
+    }
+
     private static Bitmap render(ArrayList<Stroke> list, int i, int j, float z) {
         Bitmap b = null;
         Canvas c = null;
@@ -251,8 +272,7 @@ final class Tiles {
                 c.scale(PX / z, PX / z);
                 p = new Paint(Paint.ANTI_ALIAS_FLAG);
             }
-            p.setColor(s.color);
-            c.drawPath(shape(s), p);
+            lay(c, s, p);
         }
         return b;
     }

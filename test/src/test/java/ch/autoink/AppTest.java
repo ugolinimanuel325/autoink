@@ -31,7 +31,7 @@ public class AppTest {
 
     void settle() {
         for (int i = 0; i < 3; i++) {
-            try { MainActivity.worker.submit(new Callable<Void>() { public Void call() { return null; } }).get(); } catch (Exception e) { throw new RuntimeException(e); }
+            try { for (java.util.concurrent.ExecutorService x : new java.util.concurrent.ExecutorService[]{MainActivity.drive, MainActivity.disk}) x.submit(new Callable<Void>() { public Void call() { return null; } }).get(); Library.waitForPictures(); } catch (Exception e) { throw new RuntimeException(e); }
             shadowOf(Looper.getMainLooper()).idle();
         }
     }
@@ -56,7 +56,7 @@ public class AppTest {
         for (int i = 1; i <= 20; i++) ev(2, tool, 0, .3f + .03f * i, x0 + (x1 - x0) * i / 20, y0 + (y1 - y0) * i / 20 + (float) Math.sin(i) * 6);
         ev(1, tool, 0, 0, x1, y1);
     }
-    int count() { return a.pages.get(a.at).strokes.size(); }
+    int count() { return a.page.strokes.size(); }
 
     void drive(final File f) {
         shadowOf(a.getContentResolver()).registerOutputStreamSupplier(DRIVE, () -> {
@@ -85,7 +85,7 @@ public class AppTest {
         File pdf = new File("/tmp/shots/drive.pdf"); pdf.delete();
         start();
         assertEquals(View.VISIBLE, a.banner.getVisibility());
-        line(PEN, 200, 300, 900, 320); a.eraserButton.performClick(); a.pens[2].performClick(); line(PEN, 200, 500, 1200, 800);
+        line(PEN, 200, 300, 900, 320); click("Eraser"); a.pen(2); line(PEN, 200, 500, 1200, 800);
         assertEquals(2, count());
         shot("1-not-connected");
         assertFalse(pdf.exists());
@@ -96,18 +96,17 @@ public class AppTest {
         line(PEN, 200, 900, 1200, 1000);
         pass(1000); assertEquals(before, opens);
         pass(2500); assertEquals(before + 1, opens);
-        assertTrue(a.status.getText().toString().startsWith("Given to Drive"));
+        assertEquals(View.GONE, a.trouble.getVisibility()); assertFalse(a.prefs.getBoolean("dirty", true));
         shot("2-connected");
-        a.pages.size();
-        // second page, then the window is destroyed without any pause for the timers
-        a.newPage();
+        // a second note, then the window is destroyed without any pause for the timers
+        long one = a.note.id; a.newNote(null);
         line(PEN, 300, 300, 1000, 1500);
         c.pause().stop().destroy(); settle();
         assertEquals(before + 2, opens);
         start();
-        assertEquals(2, a.pages.size()); assertEquals(1, a.at); assertEquals(1, count());
-        assertEquals(3, a.pages.get(0).strokes.size());
-        assertEquals(0xffd02020, a.pages.get(0).strokes.get(1).color);
+        assertEquals(2, a.shelf.notes.size()); assertNotEquals(one, a.note.id); assertEquals(1, count());
+        a.openNote(a.shelf.find(one)); assertEquals(3, count());
+        assertEquals(0xffd02020, a.page.strokes.get(1).color);
     }
     List<View> views() { ArrayList<View> l = new ArrayList<>(); walk(a.getWindow().getDecorView(), l); return l; }
     void walk(View v, List<View> l) { l.add(v); if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) walk(((ViewGroup) v).getChildAt(i), l); }
@@ -125,14 +124,14 @@ public class AppTest {
         assertEquals("Samsung pen button erases", 1, count());
         click("Undo"); assertEquals(2, count());
         click("Redo"); assertEquals(1, count());
-        a.eraserButton.performClick(); line(PEN, 500, 600, 520, 800); assertEquals(0, count());
+        click("Eraser"); line(PEN, 500, 600, 520, 800); assertEquals(0, count());
         click("Undo"); assertEquals(1, count());
-        a.pens[0].performClick();
+        a.pen(0);
         ev(0, PEN, MotionEvent.BUTTON_STYLUS_PRIMARY, .5f, 500, 600); ev(2, PEN, MotionEvent.BUTTON_STYLUS_PRIMARY, .5f, 500, 800); ev(1, PEN, 0, 0, 500, 800);
         assertEquals("standard pen button erases", 0, count());
         pass(500); c.pause().stop().destroy(); settle(); start(); assertEquals(0, count());
     }
-    void click(String d) { for (View v : views()) if (d.equals(v.getContentDescription())) { v.performClick(); return; } fail(d); }
+    void click(String d) { pass(20); for (View v : views()) if (d.equals(v.getContentDescription())) { v.performClick(); return; } fail(d); }
 
     @Test public void fingersMoveAndDoNotDraw() throws Exception {
         start();
@@ -143,13 +142,13 @@ public class AppTest {
         ev(2, FINGER, 0, 1, 500, 500, 1100, 1100); ev(6 | 1 << 8, FINGER, 0, 1, 500, 500, 1100, 1100); ev(1, FINGER, 0, 1, 500, 500);
         shot("3-zoomed");
         line(PEN, 100, 300, 900, 300); assertEquals(2, count());
-        Stroke s = a.pages.get(0).strokes.get(1); // zoomed in, so the same hand movement is shorter on paper
+        Stroke s = a.page.strokes.get(1); // zoomed in, so the same hand movement is shorter on paper
         assertTrue("" + (s.maxX - s.minX), s.maxX - s.minX < 200);
         pass(1000); a.ink.fingerDraws = true; line(FINGER, 100, 500, 900, 500); assertEquals(3, count());
     }
 
     /** Screen position of the paper's corner, seen through where a pen dot lands. */
-    float topOfPaper() { ev(0, PEN, 0, .5f, 400, 1000); ev(1, PEN, 0, 0, 400, 1000); float y = a.pages.get(a.at).strokes.get(count() - 1).minY; return y; }
+    float topOfPaper() { ev(0, PEN, 0, .5f, 400, 1000); ev(1, PEN, 0, 0, 400, 1000); float y = a.page.strokes.get(count() - 1).minY; return y; }
 
     @Test public void restingHandIsIgnored() {
         start(); a.ink.layout(0, 0, 1600, 1200); // landscape, so the page can be moved
@@ -178,7 +177,7 @@ public class AppTest {
     }
 
     @Test public void movingNeverShowsAGapOnALongPage() throws Exception {
-        start(); Page q = longPage(10); a.pages.set(0, q); q.viewTop = 0; a.ink.show(q);
+        start(); Page q = longPage(10); a.page = q; q.viewTop = 0; a.ink.show(q);
         Bitmap bm = Bitmap.createBitmap(a.ink.getWidth(), a.ink.getHeight(), Bitmap.Config.ARGB_8888);
         sharp(bm); pass(1000);
         int frames = 0; long worst = 0, sum = 0;
@@ -197,15 +196,15 @@ public class AppTest {
     }
 
     @Test public void piecesLookLikeADirectDrawing() throws Exception {
-        start(); Page q = longPage(1); q.viewTop = 0; a.pages.set(0, q); a.ink.plain = true; a.ink.show(q);
+        start(); Page q = longPage(1); q.viewTop = 0; a.page = q; a.ink.plain = true; a.ink.show(q);
         line(PEN, 200, 300, 900, 900);                       // before any piece is ready
         Bitmap one = Bitmap.createBitmap(a.ink.getWidth(), a.ink.getHeight(), Bitmap.Config.ARGB_8888), two = one.copy(one.getConfig(), true);
-        sharp(one); line(PEN, 1200, 300, 300, 1900); click("Undo"); click("Redo"); a.eraserButton.performClick(); line(PEN, 100, 1000, 1500, 1100); sharp(one);
+        sharp(one); line(PEN, 1200, 300, 300, 1900); click("Undo"); click("Redo"); click("Eraser"); line(PEN, 100, 1000, 1500, 1100); sharp(one);
         Canvas c = new Canvas(two); c.drawColor(-1); float k = two.getWidth() / Page.W; c.scale(k, k); Paint p = new Paint(1);
-        for (Stroke s : a.pages.get(0).strokes) { p.setColor(s.color); c.drawPath(Tiles.path(s), p); }
+        for (Stroke s : a.page.strokes) { p.setColor(s.color); c.drawPath(Tiles.path(s), p); }
         int bad = 0; for (int y = 0; y < one.getHeight(); y += 3) for (int x = 0; x < one.getWidth(); x += 3) if (Math.abs((one.getPixel(x, y) & 255) - (two.getPixel(x, y) & 255)) > 60) bad++;
         assertEquals(0, bad);
-        assertTrue(a.pages.get(0).strokes.size() < 24 * 33);
+        assertTrue(a.page.strokes.size() < 24 * 33);
     }
 
     @Test public void longPageGrowsSavesAndSplits() throws Exception {
@@ -214,26 +213,27 @@ public class AppTest {
             line(PEN, 200, 2000, 900, 2050); pass(1000);
             ev(0, FINGER, 0, 1, 800, 2000); for (int i = 1; i <= 6; i++) ev(2, FINGER, 0, 1, 800, 2000 - 200 * i); ev(3, FINGER, 0, 1, 800, 800); pass(1000);
         }
-        Page p = a.pages.get(0); float end = p.strokes.get(11).maxY; assertTrue("" + end, end > 4000); assertEquals(12, p.strokes.size());
+        Page p = a.page; float end = p.strokes.get(11).maxY; assertTrue("" + end, end > 4000); assertEquals(12, p.strokes.size());
         shot("long");
         c.pause().stop().destroy(); settle(); start();
-        assertEquals(12, a.pages.get(0).strokes.size()); assertEquals(end, a.pages.get(0).strokes.get(11).maxY, 0);
-        assertTrue("opens at the newest line", a.pages.get(0).viewTop > 3000);
+        assertEquals(12, a.page.strokes.size()); assertEquals(end, a.page.strokes.get(11).maxY, 0);
+        assertTrue("opens at the newest line", a.page.viewTop > 3000);
         java.nio.file.Files.copy(f.toPath(), new File("/tmp/shots/long.pdf").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        try (FileOutputStream o = new FileOutputStream("/tmp/shots/long10.pdf")) { o.write(Pdf.make(Arrays.asList(longPage(3)))); }
+        try (FileOutputStream o = new FileOutputStream("/tmp/shots/long10.pdf")) { o.write(new Pdf().make(Arrays.asList(new Shelf.Note(1, "Long (one) \u00fc")), id -> longPage(3))); }
     }
 
-    /** The file format of app 1.0, written the way 1.0 wrote it. */
-    @Test public void pagesOfTheFirstVersionStay() throws Exception {
-        start(); line(PEN, 1, 1, 9, 9); pass(1000); long id = a.pages.get(0).id; File d = a.store.dir; c.pause().stop().destroy(); settle();
-        try (DataOutputStream o = new DataOutputStream(new FileOutputStream(new File(d, "page-" + id)))) {
-            o.writeInt(1); o.writeLong(77); o.writeInt(2);
-            for (int s = 0; s < 2; s++) { o.writeInt(0xffd02020); o.writeInt(3); for (int i = 0; i < 9; i++) o.writeFloat(100 + 10 * i + s); }
+    /** The files of app 1.x become notes. */
+    @Test public void pagesOfTheFirstVersionBecomeNotes() throws Exception {
+        start(); File d = a.store.dir; c.pause().stop().destroy(); settle();
+        for (File f : d.listFiles()) f.delete();
+        for (int n = 1; n < 3; n++) try (DataOutputStream o = new DataOutputStream(new FileOutputStream(new File(d, "page-" + n)))) {
+            o.writeInt(1); o.writeLong(70 + n); o.writeInt(n);
+            for (int s = 0; s < n; s++) { o.writeInt(0xffd02020); o.writeInt(3); for (int i = 0; i < 9; i++) o.writeFloat(100 + 10 * i + s); }
         }
-        start(); assertEquals(2, count()); assertEquals(77, a.pages.get(0).edited); assertEquals(181, a.pages.get(0).strokes.get(1).pts[8], 0);
+        java.nio.file.Files.write(new File(d, "order").toPath(), "1\n2\n3\n".getBytes());
+        start(); assertTrue(a.onDesk()); assertEquals("Page 2", a.shelf.notes.get(0).name); a.openNote(a.shelf.notes.get(0)); assertEquals(2, count()); assertEquals(181, a.page.strokes.get(1).pts[8], 0);
         line(PEN, 100, 300, 900, 300); pass(1000); line(PEN, 100, 500, 900, 500); pass(1000);
-        c.pause().stop().destroy(); settle(); start(); assertEquals(4, count()); assertEquals(181, a.pages.get(0).strokes.get(1).pts[8], 0);
-        assertEquals(0, d.listFiles((x, n) -> n.startsWith("damaged")).length);
+        c.pause().stop().destroy(); settle(); start(); assertEquals(4, count()); assertEquals(2, a.shelf.notes.size());
     }
 
     @Test public void updateIsFoundCheckedAndHandedOver() throws Exception {
@@ -246,7 +246,7 @@ public class AppTest {
         h.start();
         Updater.home = "http://127.0.0.1:" + h.getAddress().getPort() + "/";
         try {
-            start(); online();
+            start(); online(); pass(300);
             assertEquals(View.VISIBLE, a.updateBar.getVisibility()); assertTrue(a.updateBar.getText().toString().contains("9.9"));
             shot("update");
             shadowOf(a.getPackageManager()).setCanRequestPackageInstalls(false); a.updateBar.performClick();
@@ -275,27 +275,27 @@ public class AppTest {
         circle(400, 540, 200);
         assertTrue(a.ink.hasSelection()); assertEquals("the loop is no ink", 3, count()); assertEquals(View.VISIBLE, a.lassoBar.getVisibility());
         shot("lasso");
-        Stroke before = a.pages.get(0).strokes.get(0), far = a.pages.get(0).strokes.get(2);
+        Stroke before = a.page.strokes.get(0), far = a.page.strokes.get(2);
         // drag by 300, 400 pixels
         ev(0, PEN, 0, .5f, 400, 540); ev(2, PEN, 0, .5f, 600, 800); shot("lasso-drag"); ev(2, PEN, 0, .5f, 700, 940); ev(1, PEN, 0, 0, 700, 940);
         float k = a.ink.getWidth() / Page.W;
-        List<Stroke> now = a.pages.get(0).strokes;
+        List<Stroke> now = a.page.strokes;
         assertEquals(3, now.size()); assertSame(far, now.get(0));
         assertEquals(before.minX + 300 / k, now.get(1).minX, .1f); assertEquals(before.minY + 400 / k, now.get(1).minY, .1f);
         assertEquals("the original is untouched", 300 / k, before.pts[0], .5f);
-        click("Undo"); assertSame(before, a.pages.get(0).strokes.get(0)); assertFalse(a.ink.hasSelection());
+        click("Undo"); assertSame(before, a.page.strokes.get(0)); assertFalse(a.ink.hasSelection());
         click("Redo"); assertEquals(3, count());
         // copy, then paste on another page
         circle(700, 940, 200); assertTrue(a.ink.hasSelection()); click("Copy"); click("Paste"); assertEquals(5, count());
-        choose("Pages", "New page"); assertFalse(a.ink.hasSelection()); assertEquals(View.VISIBLE, a.lassoBar.getVisibility());
+        Shelf.Note first = a.note; a.newNote(null); assertFalse(a.ink.hasSelection()); assertEquals(View.VISIBLE, a.lassoBar.getVisibility());
         click("Paste"); assertEquals(2, count()); assertTrue(a.ink.hasSelection());
         ev(0, PEN, 0, .5f, a.ink.getWidth() / 2f, a.ink.getHeight() / 2f); ev(2, PEN, 0, .5f, 5000, a.ink.getHeight() / 2f); ev(1, PEN, 0, 0, 5000, 0);
-        assertTrue("stays on the paper", a.pages.get(1).strokes.get(0).maxX <= Page.W + .1f);
+        assertTrue("stays on the paper", a.page.strokes.get(0).maxX <= Page.W + .1f);
         click("Cut"); assertEquals(0, count()); click("Paste"); assertEquals(2, count()); click("Delete"); assertEquals(0, count()); click("Undo"); assertEquals(2, count());
         // a tap outside lets go, the side button still erases, a pen ends the lasso
-        choose("Pages", "Previous page"); circle(1100, 1500, 200); assertTrue(a.ink.hasSelection()); ev(0, PEN, 0, .5f, 100, 100); ev(1, PEN, 0, 0, 100, 100); assertFalse(a.ink.hasSelection()); assertEquals(5, count());
+        a.openNote(first); circle(1100, 1500, 200); assertTrue(a.ink.hasSelection()); ev(0, PEN, 0, .5f, 100, 100); ev(1, PEN, 0, 0, 100, 100); assertFalse(a.ink.hasSelection()); assertEquals(5, count());
         ev(211, PEN, 0, .5f, 1100, 1400); ev(213, PEN, 0, .5f, 1100, 1600); ev(212, PEN, 0, 0, 1100, 1600); assertEquals(4, count());
-        a.pens[0].performClick(); assertEquals(View.GONE, a.lassoBar.getVisibility()); line(PEN, 100, 100, 300, 100); assertEquals(5, count());
+        a.pen(0); assertEquals(View.GONE, a.lassoBar.getVisibility()); line(PEN, 100, 100, 300, 100); assertEquals(5, count());
         c.pause().stop().destroy(); settle(); start(); assertEquals(5, count());
     }
 
@@ -306,19 +306,19 @@ public class AppTest {
     @Test public void aFingerMovesTheSelectionAndPastedWriting() throws Exception {
         start(); InkView.clipboard = new ArrayList<>(); float k = a.ink.getWidth() / Page.W;
         line(PEN, 300, 500, 500, 520); line(PEN, 300, 560, 500, 580); click("Lasso"); circle(400, 540, 200); assertTrue(a.ink.hasSelection());
-        float x = sel(0).minX, y = sel(0).minY, top = a.pages.get(0).viewTop;
+        float x = sel(0).minX, y = sel(0).minY, top = a.page.viewTop;
         pass(200); drag(FINGER, 400, 540, 700, 940); // only 200 ms after the pen
-        assertEquals(x + 300 / k, sel(0).minX, .2f); assertEquals(y + 400 / k, sel(0).minY, .2f); assertEquals("the page stays", top, a.pages.get(0).viewTop, 0); assertTrue(a.ink.hasSelection());
+        assertEquals(x + 300 / k, sel(0).minX, .2f); assertEquals(y + 400 / k, sel(0).minY, .2f); assertEquals("the page stays", top, a.page.viewTop, 0); assertTrue(a.ink.hasSelection());
         drag(FINGER, 700, 940, 700, 1040); assertEquals("again at once", y + 500 / k, sel(0).minY, .2f);
-        click("Undo"); click("Undo"); assertEquals(x, a.pages.get(0).strokes.get(0).minX, 0);
+        click("Undo"); click("Undo"); assertEquals(x, a.page.strokes.get(0).minX, 0);
         circle(400, 540, 200); click("Copy"); click("Paste"); assertEquals(4, count());
         float cx = a.ink.getWidth() / 2f, cy = a.ink.getHeight() / 2f; x = sel(0).minX; pass(1000);
         drag(FINGER, cx, cy, cx - 300, cy + 200); assertEquals("pasted", x - 300 / k, sel(0).minX, .2f); assertEquals(4, count());
         drag(PEN, cx - 300, cy + 200, cx, cy); assertEquals("pen too", x, sel(0).minX, .2f);
         // beside it the finger moves the page
-        pass(1000); drag(FINGER, 300, 2000, 300, 1500); pass(2000); assertTrue(a.pages.get(0).viewTop > top + 50); assertTrue(a.ink.hasSelection()); assertEquals(4, count());
+        pass(1000); drag(FINGER, 300, 2000, 300, 1500); pass(2000); assertTrue(a.page.viewTop > top + 50); assertTrue(a.ink.hasSelection()); assertEquals(4, count());
     }
-    Stroke sel(int i) { List<Stroke> l = a.pages.get(a.at).strokes; return l.get(l.size() - 2 + i); }
+    Stroke sel(int i) { List<Stroke> l = a.page.strokes; return l.get(l.size() - 2 + i); }
 
     @Test public void selectionResizesZoomsAndScrolls() throws Exception {
         start(); float k = a.ink.getWidth() / Page.W;
@@ -328,16 +328,16 @@ public class AppTest {
         ev(0, FINGER, 0, 1, hx, hy); for (int i = 1; i <= 10; i++) ev(2, FINGER, 0, 1, hx + (r - l) * k * i / 10, hy + (b - t) * k * i / 10); shot("resize"); ev(1, FINGER, 0, 0, 0, 0);
         assertEquals(l, Math.min(sel(0).minX, sel(1).minX), .1f); assertEquals(t, sel(0).minY, .1f); assertEquals(l + 2 * (r - l), Math.max(sel(0).maxX, sel(1).maxX), .5f); assertEquals(2 * w, sel(0).pts[2], .05f);
         // the first finger lands on it, the second makes it a zoom: nothing on the page changes
-        List<Stroke> before = a.pages.get(0).strokes; float v = a.pages.get(0).viewTop;
+        List<Stroke> before = a.page.strokes; float v = a.page.viewTop;
         ev(0, FINGER, 0, 1, 500, 600); ev(5 | 1 << 8, FINGER, 0, 1, 500, 600, 900, 1000); ev(2, FINGER, 0, 1, 500, 600, 900, 1000); ev(2, FINGER, 0, 1, 300, 400, 1100, 1200); ev(6 | 1 << 8, FINGER, 0, 1, 300, 400, 1100, 1200); ev(1, FINGER, 0, 1, 300, 400); pass(1000);
-        assertSame(before, a.pages.get(0).strokes); assertNotEquals(v, a.pages.get(0).viewTop, 1);
+        assertSame(before, a.page.strokes); assertNotEquals(v, a.page.viewTop, 1);
         // the resting hand: the pen comes near, the selection goes back
-        c.pause().stop().destroy(); settle(); start(); click("Lasso"); a.pages.get(0).viewTop = 0; a.ink.show(a.pages.get(0)); circle(500, 700, 480); assertTrue(a.ink.hasSelection()); pass(1000); before = a.pages.get(0).strokes;
-        ev(0, FINGER, 0, 1, 500, 600); ev(2, FINGER, 0, 1, 520, 700); hover(); ev(2, FINGER, 0, 1, 520, 800); ev(1, FINGER, 0, 1, 520, 800); assertSame(before, a.pages.get(0).strokes);
+        c.pause().stop().destroy(); settle(); start(); click("Lasso"); a.page.viewTop = 0; a.ink.show(a.page); circle(500, 700, 480); assertTrue(a.ink.hasSelection()); pass(1000); before = a.page.strokes;
+        ev(0, FINGER, 0, 1, 500, 600); ev(2, FINGER, 0, 1, 520, 700); hover(); ev(2, FINGER, 0, 1, 520, 800); ev(1, FINGER, 0, 1, 520, 800); assertSame(before, a.page.strokes);
         // held at the lower edge the page moves on
         pass(1000); Bitmap bm = Bitmap.createBitmap(a.ink.getWidth(), a.ink.getHeight(), Bitmap.Config.ARGB_8888); int h = a.ink.getHeight();
         ev(0, FINGER, 0, 1, 500, 600); ev(2, FINGER, 0, 1, 500, h - 20); for (int i = 0; i < 60; i++) a.ink.draw(new Canvas(bm)); ev(1, FINGER, 0, 1, 500, h - 20);
-        assertTrue("" + a.pages.get(0).viewTop, a.pages.get(0).viewTop > 500); assertTrue("" + sel(0).minY, sel(0).minY > 1000);
+        assertTrue("" + a.page.viewTop, a.page.viewTop > 500); assertTrue("" + sel(0).minY, sel(0).minY > 1000);
         shot("far");
     }
     void hover() {
@@ -347,48 +347,152 @@ public class AppTest {
         a.ink.dispatchGenericMotionEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_HOVER_MOVE, 1, new MotionEvent.PointerProperties[]{p}, new MotionEvent.PointerCoords[]{q}, 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_STYLUS, 0));
     }
 
-    /** Opens a menu and taps the entry that starts with the text. */
-    void choose(String button, String entry) {
-        click(button); shadowOf(Looper.getMainLooper()).idle();
-        android.widget.ListView l = ((android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog()).getListView();
-        for (int i = 0; i < l.getCount(); i++) if (l.getItemAtPosition(i).toString().startsWith(entry)) { l.performItemClick(l, i, i); settle(); return; }
-        fail(entry);
+    ViewGroup sheet() { return (ViewGroup) org.robolectric.shadows.ShadowDialog.getLatestDialog().getWindow().getDecorView(); }
+
+    /** Opens a menu (null: it is already open), taps the row and returns the small text under it. */
+    String choose(String button, String row) {
+        if (button != null) { click(button); shadowOf(Looper.getMainLooper()).idle(); }
+        assertTrue(org.robolectric.shadows.ShadowDialog.getLatestDialog().isShowing());
+        List<View> l = new ArrayList<>(); walk(sheet(), l);
+        for (View v : l) if (row.equals(v.getContentDescription() == null ? null : v.getContentDescription().toString())) {
+            ViewGroup g = (ViewGroup) v;
+            String detail = g.getChildCount() > 1 ? ((android.widget.TextView) g.getChildAt(1)).getText().toString() : null;
+            v.performClick(); settle(); return detail;
+        }
+        fail(row); return null;
+    }
+    void type(String text) {
+        List<View> l = new ArrayList<>(); walk(sheet(), l);
+        for (View v : l) if (v instanceof android.widget.EditText) { ((android.widget.EditText) v).setText(text); return; }
+        fail("no field");
+    }
+    /** The menu as it stands over the window. */
+    void shotWithSheet(String name) throws Exception {
+        View v = a.getWindow().getDecorView(), s = sheet();
+        Bitmap b = Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888); sharp(b); b.eraseColor(0);
+        Canvas k = new Canvas(b); v.draw(k); k.drawColor(0x66000000);
+        s.measure(View.MeasureSpec.makeMeasureSpec(v.getWidth(), View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(v.getHeight(), View.MeasureSpec.AT_MOST));
+        s.layout(0, 0, s.getMeasuredWidth(), s.getMeasuredHeight());
+        k.translate((v.getWidth() - s.getWidth()) / 2f, (v.getHeight() - s.getHeight()) / 2f); s.draw(k);
+        try (FileOutputStream o = new FileOutputStream("/tmp/shots/" + name + ".png")) { b.compress(Bitmap.CompressFormat.PNG, 100, o); }
     }
 
-    @Test public void barIsShortAndTheMenusWork() throws Exception {
+    @Test public void settingsWork() throws Exception {
         start(); File pdf = File.createTempFile("drive", "pdf"); drive(pdf); pick(DRIVE); int n = opens;
-        List<String> bar = new ArrayList<>(); for (View v : views()) if (v.getContentDescription() != null && v.isShown()) bar.add(v.getContentDescription().toString());
-        assertEquals(Arrays.asList("Black pen", "Blue pen", "Red pen", "Green pen", "Eraser", "Lasso", "Undo", "Redo", "Pages", "Settings"), bar);
-        assertEquals(View.GONE, a.status.getVisibility()); pass(100); shot("bar");
-        choose("Settings", "Paper: squares"); assertTrue(a.ink.plain); choose("Settings", "Paper: plain"); assertFalse(a.ink.plain);
-        choose("Settings", "Write with a finger: off"); assertTrue(a.ink.fingerDraws);
-        choose("Settings", "Send to Drive now (Given to Drive"); assertEquals(n + 1, opens);
-        choose("Settings", "Choose another"); assertEquals(Intent.ACTION_CREATE_DOCUMENT, shadowOf(a).getNextStartedActivity().getAction());
-        choose("Pages", "New page"); assertEquals(2, a.pages.size()); choose("Pages", "Previous"); assertEquals(0, a.at); choose("Pages", "Next"); assertEquals(1, a.at);
-        choose("Pages", "Remove"); ((android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog()).getButton(-1).performClick(); settle(); assertEquals(1, a.pages.size());
+        assertEquals("Squares", choose("Settings", "Paper")); assertTrue(a.ink.plain); assertEquals("Plain", choose("Settings", "Paper")); assertFalse(a.ink.plain);
+        assertEquals("Off", choose("Settings", "Write with a finger")); assertTrue(a.ink.fingerDraws); assertEquals("On", choose("Settings", "Write with a finger")); assertFalse(a.ink.fingerDraws);
+        String d = choose("Settings", "Send to Drive now"); assertTrue(d, d.startsWith("Up to date since")); assertEquals(n + 1, opens);
+        assertEquals("This is version " + Updater.version(a), choose("Settings", "Look for an update"));
+        shadowOf(a).clearNextStartedActivities();
+        choose("Settings", "Change the Drive folder"); assertEquals(Intent.ACTION_CREATE_DOCUMENT, shadowOf(a).getNextStartedActivity().getAction());
+    }
+
+    List<String> names() { List<String> l = new ArrayList<>(); for (Shelf.Note n : a.shelf.in(a.library.folder)) l.add(n.name); return l; }
+
+    /** Something that looks like handwriting: one word per letter group. */
+    void write(int seed, float x, float y, float size, int words) {
+        Random r = new Random(seed);
+        for (int w = 0; w < words; w++) {
+            int letters = 3 + r.nextInt(6); float at = x; boolean first = true;
+            float shape = r.nextFloat() * 6;
+            for (float t = 0; t < letters * 6.28f; t += .4f) {
+                float high = size * (.38f + .3f * (float) Math.max(0, Math.sin(Math.floor(t / 6.28f) * 2.3 + shape)));
+                at = x + t * size * .085f;
+                float px = at + size * .16f * (float) Math.sin(t), py = y - high * (.5f + .5f * (float) Math.cos(t + 2.6f));
+                ev(first ? 0 : 2, PEN, 0, .35f + .25f * (float) Math.sin(t), px, py); first = false;
+            }
+            ev(1, PEN, 0, 0, at, y);
+            x = at + size * .8f;
+        }
+    }
+
+    @Test public void theDeskKeepsNotesInFolders() throws Exception {
+        start(); File pdf = new File("/tmp/shots/notes.pdf"); pdf.delete(); drive(pdf); pick(DRIVE);
+        assertEquals(1, a.shelf.notes.size()); assertFalse(a.onDesk());
+        pass(300); shot("v2-paper");
+        click("All notes"); assertTrue(a.onDesk()); assertEquals("nothing was written, so nothing stays", 0, a.shelf.notes.size());
+        pass(300); assertEquals(View.VISIBLE, a.library.getVisibility()); shot("v2-empty");
+        for (String f : new String[]{"Signals", "Networks", "Circuits"}) { click("New folder"); type(f); choose(null, "Create"); assertEquals(f, a.library.folder); }
+        String[][] n = {{"Fourier series", "Signals"}, {"Smith chart", "Circuits"}, {"Shortest paths", "Networks"}, {"Questions for Friday", ""}, {"Matching", "Circuits"}};
+        for (int i = 0; i < n.length; i++) {
+            click("Folder " + (n[i][1].isEmpty() ? "All" : n[i][1])); click("New note"); assertFalse(a.onDesk()); assertEquals(n[i][1], a.note.folder);
+            a.pen(1); write(i, 160, 420, 90, 3);
+            a.pen(0); for (int row = 0; row < 3 + i; row++) write(10 * i + row, 160, 580 + 120 * row, 60, 4 + row % 3);
+            if (i == 4) { a.pen(2); write(99, 160, 1440, 60, 3); a.pen(0); }
+            a.pen(4); ev(0, PEN, 0, .5f, 150, 690); for (int k = 1; k < 30; k++) ev(2, PEN, 0, .5f, 150 + 28 * k, 690 + (float) Math.sin(k) * 2); ev(1, PEN, 0, 0, 960, 690);
+            a.pen(0); a.noteMenu(a.note); if (i == 4) { pass(300); shotWithSheet("v2-note-menu"); } choose(null, "Rename"); type(n[i][0]); choose(null, "Rename"); assertEquals(n[i][0], a.note.name);
+            if (i < 4) { SystemClock.sleep(2000); click("All notes"); }
+        }
+        assertEquals("Circuits / Matching", a.noteName.getText().toString());
+        pass(300); shot("v2-writing"); a.open(true); pass(300); shot("v2-open");
+        a.onBackPressed(); assertTrue(a.onDesk()); click("Folder All"); assertEquals(5, names().size());
+        pass(300); for (int i = 0; i < 3; i++) settle(); shot("v2-desk");
+        click("Folder Circuits"); assertEquals(new HashSet<>(Arrays.asList("Matching", "Smith chart")), new HashSet<>(names())); pass(300); shot("v2-folder");
+        click("Settings"); pass(100); shotWithSheet("v2-settings"); choose(null, "Paper"); choose("Settings", "Paper");
+        // move, rename and remove
+        a.noteMenu(a.shelf.in("Circuits").get(0)); assertEquals("In Circuits now", choose(null, "Move to folder")); choose(null, "Signals"); assertEquals(1, names().size()); assertEquals(2, a.shelf.in("Signals").size());
+        longClick("Folder Signals"); choose(null, "Rename"); type("Signals and systems"); choose(null, "Rename"); assertEquals("Signals and systems", a.library.folder); assertEquals(2, names().size());
+        longClick("Folder Networks"); assertEquals("Its notes stay under All", choose(null, "Remove folder")); assertEquals(Arrays.asList("Signals and systems", "Circuits"), a.shelf.folders);
+        click("Folder All"); assertEquals(5, names().size());
+        choose("Options for Shortest paths", "Delete"); choose(null, "Keep"); assertEquals(5, names().size()); choose("Options for Shortest paths", "Delete"); choose(null, "Delete"); assertEquals(4, names().size());
+        pass(4000); assertTrue(pdf.length() > 1000); assertFalse(a.prefs.getBoolean("dirty", true));
+        c.pause().stop().destroy(); settle(); start(); assertTrue("the desk was open", a.onDesk()); assertEquals(4, names().size());
+        click("Note Fourier series"); assertEquals("Signals and systems / Fourier series", a.noteName.getText().toString()); assertTrue(count() > 10);
+        a.onBackPressed(); assertTrue(a.onDesk());
+    }
+    void longClick(String what) { for (View v : views()) if (what.contentEquals(v.getContentDescription() == null ? "" : v.getContentDescription())) { v.performLongClick(); settle(); return; } fail(what); }
+
+    int blue(Bitmap b, int x, int y) { return b.getPixel(x, y) & 255; }
+    void marked(String when, int y) throws Exception {
+        Bitmap b = Bitmap.createBitmap(a.ink.getWidth(), a.ink.getHeight(), Bitmap.Config.ARGB_8888); sharp(b);
+        int line = 255; for (int k = -12; k <= 12; k++) line = Math.min(line, blue(b, 600, y + k));
+        assertTrue(when + ": writing stays black, " + line, line < 0x20);
+        boolean yellow = false; for (int k = -16; k <= 16; k++) { int p = b.getPixel(600, y + k); if ((p & 255) < 0x80 && (p >> 16 & 255) > 0xe0) yellow = true; }
+        assertTrue(when + ": yellow beside it", yellow);
+    }
+    @Test public void highlighterLiesUnderTheWriting() throws Exception {
+        start(); a.ink.plain = true;
+        ev(0, PEN, 0, .9f, 300, 600); ev(2, PEN, 0, .9f, 600, 600); ev(1, PEN, 0, 0, 900, 600);
+        a.pen(4); ev(0, PEN, 0, .5f, 300, 600); ev(2, PEN, 0, .5f, 600, 600); ev(2, PEN, 0, .5f, 900, 600); marked("while marking", 600);
+        ev(1, PEN, 0, 0, 900, 600); marked("marked", 600);
+        ev(0, PEN, 0, .5f, 300, 900); ev(2, PEN, 0, .5f, 600, 900); ev(1, PEN, 0, 0, 900, 900);
+        a.pen(0); ev(0, PEN, 0, .9f, 300, 900); ev(2, PEN, 0, .9f, 600, 900); ev(2, PEN, 0, .9f, 900, 900); marked("while writing over it", 900); ev(1, PEN, 0, 0, 900, 900); marked("written over", 900);
+        click("Lasso"); circle(600, 600, 340); assertTrue(a.ink.hasSelection()); marked("selected", 600);
+        ev(0, PEN, 0, .5f, 600, 600); ev(2, PEN, 0, .5f, 600, 700); marked("dragged", 700); ev(2, PEN, 0, .5f, 600, 600); ev(1, PEN, 0, 0, 600, 600);
+        c.pause().stop().destroy(); settle(); start(); int m = 0; for (Stroke s : a.page.strokes) if (s.marker()) m++; assertEquals(2, m); assertEquals(4, count());
+        click("Eraser"); ev(0, PEN, 0, .5f, 500, 850); ev(2, PEN, 0, .5f, 500, 950); ev(1, PEN, 0, 0, 500, 950); assertEquals(2, count());
     }
 
     @Test public void toolsHideWhileWriting() throws Exception {
         start(); a.onWindowFocusChanged(true);
         int f = a.getWindow().getDecorView().getSystemUiVisibility();
         assertTrue((f & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0 && (f & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0 && (f & View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY) != 0);
-        pass(100); int h = a.ink.getHeight(); assertEquals(View.VISIBLE, a.panel.getVisibility()); assertTrue(a.dot.getText().toString().endsWith("!"));
+        pass(300); int h = a.ink.getHeight(); assertEquals(View.VISIBLE, a.panel.getVisibility());
         File pdf = File.createTempFile("drive", "pdf"); drive(pdf); pick(DRIVE);
-        line(PEN, 100, 600, 900, 700); assertEquals(1, count());
-        assertEquals(View.GONE, a.panel.getVisibility()); assertEquals(View.VISIBLE, a.dot.getVisibility()); assertFalse(a.dot.getText().toString().endsWith("!"));
-        pass(100); assertEquals(h, a.ink.getHeight()); shot("full");
-        assertTrue("paper reaches the bottom", a.pages.get(0).height * a.ink.getWidth() / Page.W > h);
-        a.dot.performClick(); assertEquals(View.VISIBLE, a.panel.getVisibility()); click("Lasso"); pass(100); shot("full-open");
-        circle(500, 650, 500); assertTrue(a.ink.hasSelection()); assertEquals("", a.dot.getText().toString()); assertNotNull(a.dot.getCompoundDrawables()[0]); assertEquals(View.GONE, a.panel.getVisibility()); pass(100); shot("full-lasso");
+        line(PEN, 100, 600, 900, 700); assertEquals(1, count()); pass(300);
+        assertEquals(View.GONE, a.panel.getVisibility()); assertEquals(View.VISIBLE, a.dot.getVisibility());
+        assertEquals(h, a.ink.getHeight()); shot("v2-hidden");
+        assertTrue("paper reaches the bottom", a.page.height * a.ink.getWidth() / Page.W > h);
+        a.dot.performClick(); pass(300); assertEquals(View.VISIBLE, a.panel.getVisibility()); assertEquals(View.GONE, a.dot.getVisibility()); click("Lasso");
+        circle(500, 650, 500); assertTrue(a.ink.hasSelection()); pass(300); assertEquals(View.GONE, a.panel.getVisibility()); assertEquals(View.VISIBLE, a.lassoBar.getVisibility()); shot("v2-lasso");
     }
+
+    void shapes(String name) throws Exception {
+        start(); pass(300); shot(name + "-start"); drive(File.createTempFile("drive", "pdf")); pick(DRIVE);
+        for (String t : new String[]{"All notes", "Settings", "Black pen", "Highlighter", "Lasso"}) for (View v : views()) if (t.equals(v.getContentDescription()) && v.isShown()) assertTrue(t, v.getGlobalVisibleRect(new Rect()));
+        a.pen(1); write(1, 100, 420, 80, 2); a.pen(0); for (int i = 0; i < 3; i++) write(i, 100, 560 + 110 * i, 60, 2);
+        a.open(true); pass(300); shot(name + "-paper"); click("All notes"); pass(300); settle(); pass(300); shot(name + "-desk");
+    }
+    @Test @Config(sdk = 34, qualifiers = "w1280dp-h800dp-land-xhdpi") public void lyingTablet() throws Exception { shapes("land"); }
+    @Test @Config(sdk = 34, qualifiers = "w420dp-h800dp-port-xhdpi") public void halfTheScreen() throws Exception { shapes("half"); }
 
     @Test public void leavingDuringADragKeepsTheInkAndBarsKeepTheZoom() throws Exception {
         start(); line(PEN, 300, 500, 500, 520); click("Lasso"); circle(400, 510, 200);
         ev(0, PEN, 0, .5f, 400, 510); ev(2, PEN, 0, .5f, 700, 900);
-        c.pause().stop().destroy(); settle(); start(); assertEquals(1, count()); assertTrue(a.pages.get(0).strokes.get(0).minY > 300);
+        c.pause().stop().destroy(); settle(); start(); assertEquals(1, count()); assertTrue(a.page.strokes.get(0).minY > 300);
         pass(1000); ev(0, FINGER, 0, 1, 700, 700); ev(5 | 1 << 8, FINGER, 0, 1, 700, 700, 900, 900); ev(2, FINGER, 0, 1, 500, 500, 1100, 1100); ev(6 | 1 << 8, FINGER, 0, 1, 500, 500, 1100, 1100); ev(1, FINGER, 0, 1, 500, 500); pass(1000);
-        float top = a.pages.get(0).viewTop; int h = a.ink.getHeight(); assertTrue(top > 10);
-        a.ink.layout(0, 0, a.ink.getWidth(), h - 200); assertEquals(top, a.pages.get(0).viewTop, .01f);
+        float top = a.page.viewTop; int h = a.ink.getHeight(); assertTrue(top > 10);
+        a.ink.layout(0, 0, a.ink.getWidth(), h - 200); assertEquals(top, a.page.viewTop, .01f);
     }
 
     /** Asks the real repository. Runs only with AUTOINK_LIVE=1, because it needs the internet. */
@@ -420,7 +524,7 @@ public class AppTest {
         for (int i = 0; i < 4; i++) ev(i == 0 ? 0 : 2, PEN, 0, .8f, z[i]); ev(1, PEN, 0, 0, 0, 0);
         ev(0, PEN, 0, .8f, 600, 1000); ev(1, PEN, 0, 0, 600, 1000);
         shot("look");
-        try (FileOutputStream o = new FileOutputStream("/tmp/shots/look.pdf")) { o.write(Pdf.make(a.pages)); }
+        try (FileOutputStream o = new FileOutputStream("/tmp/shots/look.pdf")) { o.write(new Pdf().make(a.shelf.notes, id -> a.page)); }
     }
 
     @Test public void penInkSurvivesCancelAndLeaving() {
@@ -436,8 +540,8 @@ public class AppTest {
             FileOutputStream o; { try { o = new FileOutputStream(f); } catch (IOException e) { throw new RuntimeException(e); } }
             public void write(int b) throws IOException { if (!ok[0]) throw new IOException("offline"); o.write(b); }
         });
-        pick(DRIVE); assertEquals("Drive failed, trying again", a.status.getText().toString()); assertEquals(0, f.length());
-        ok[0] = true; pass(31000); assertTrue(f.length() > 100); assertTrue(a.status.getText().toString().startsWith("Given"));
+        pick(DRIVE); assertEquals(View.VISIBLE, a.trouble.getVisibility()); assertEquals(0, f.length());
+        ok[0] = true; pass(31000); assertTrue(f.length() > 100); assertEquals(View.GONE, a.trouble.getVisibility());
     }
 
     @Test public void placeOutsideDriveIsRefused() {
@@ -445,12 +549,12 @@ public class AppTest {
         assertNull(a.prefs.getString("uri", null)); assertEquals(View.VISIBLE, a.banner.getVisibility());
     }
 
-    @Test public void damagedPageDoesNotTakeTheOthersDown() throws Exception {
-        start(); line(PEN, 100, 100, 500, 500); choose("Pages", "New page"); line(PEN, 100, 100, 500, 500); pass(500);
-        File d = a.store.dir; long id = a.pages.get(0).id;
+    @Test public void damagedNoteDoesNotTakeTheOthersDown() throws Exception {
+        start(); line(PEN, 100, 100, 500, 500); long id = a.note.id; a.newNote(null); line(PEN, 100, 100, 500, 500); long other = a.note.id; pass(500);
+        File d = a.store.dir;
         c.pause().stop().destroy(); settle();
         try (RandomAccessFile r = new RandomAccessFile(new File(d, "page-" + id), "rw")) { r.setLength(50); }
-        start(); assertEquals(2, a.pages.size()); assertEquals(1, a.pages.get(1).strokes.size());
+        start(); assertEquals(other, a.note.id); assertEquals(1, count()); a.openNote(a.shelf.find(id)); assertEquals(0, count());
         assertTrue(new File(d, "damaged-" + id).exists());
     }
 
@@ -459,9 +563,11 @@ public class AppTest {
         for (int p = 0; p < 40; p++) { Page q = new Page(p); q.edited = 1; l.add(q);
             for (int s = 0; s < 800; s++) { Stroke k = new Stroke(0xff000000); float x = r.nextInt(550) + 20, y = r.nextInt(780) + 30;
                 for (int i = 0; i < 40; i++) k.add(x += r.nextFloat() * 2 - .8f, y += r.nextFloat() * 2 - 1, 1 + r.nextFloat()); q.strokes.add(k); } }
-        long t = System.nanoTime(); byte[] b = Pdf.make(l);
+        ArrayList<Shelf.Note> many = new ArrayList<>(); for (Page q : l) many.add(new Shelf.Note(q.id, "n" + q.id)); Pdf book = new Pdf();
+        long t = System.nanoTime(); byte[] b = book.make(many, id -> l.get((int) id));
         System.out.println("40 full pages: " + b.length / 1024 + " KB, " + (System.nanoTime() - t) / 1000000 + " ms");
-        start(); a.pages.set(0, l.get(0)); a.ink.show(l.get(0));
+        many.get(0).edited++; t = System.nanoTime(); b = book.make(many, id -> l.get((int) id)); System.out.println("after one change: " + (System.nanoTime() - t) / 1000000 + " ms");
+        start(); a.page = l.get(0); a.ink.show(l.get(0));
         Bitmap bm = Bitmap.createBitmap(a.ink.getWidth(), a.ink.getHeight(), Bitmap.Config.ARGB_8888);
         for (int i = 0; i < 3; i++) { t = System.nanoTime(); a.ink.show(l.get(i)); sharp(bm); System.out.println("full page ready " + (System.nanoTime() - t) / 1000000 + " ms"); }
         t = System.nanoTime(); a.ink.draw(new Canvas(bm)); System.out.println("normal frame " + (System.nanoTime() - t) / 1000000 + " ms");

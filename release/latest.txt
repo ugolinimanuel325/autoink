@@ -1,4 +1,4 @@
-4
-1.3
-60b5e90db12025efb26e697ed9d5ef6279e9755c3689903780263350ad79aab8
-Move or resize a selection with a finger or the pen. Tidier top bar with a settings menu.
+5
+2.0
+9d2e1aafbafb419a52088026d65475d6657f992434babac66b368c1ffc3fb4e4
+Separate notes in folders, a yellow highlighter and a new look. Your pages become notes.

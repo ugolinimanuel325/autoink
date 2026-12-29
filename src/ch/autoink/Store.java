@@ -3,7 +3,7 @@ package ch.autoink;
 import java.io.*;
 import java.util.*;
 
-/** Pages on the tablet's own storage: one file per page, plus the page order. Each file is replaced in one step. */
+/** The notes on the tablet's own storage: one file of ink per note, plus index.json. A file is replaced in one step or only added to. */
 final class Store {
     final File dir;
 
@@ -21,6 +21,7 @@ final class Store {
     /** New lines are added at the end of the file, so a very long page saves as fast as a short one. */
     void savePage(Page p) throws IOException {
         ArrayList<Stroke> old = saved.remove(p.id);
+        saved.clear(); // only the open note is saved again and again
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         DataOutputStream o = new DataOutputStream(b);
         int n = old == null ? 0 : old.size();
@@ -40,32 +41,39 @@ final class Store {
         saved.put(p.id, p.strokes);
     }
 
-    void saveOrder(List<Long> ids) throws IOException {
-        StringBuilder s = new StringBuilder();
-        for (long id : ids) s.append(id).append('\n');
-        write("order", s.toString().getBytes("UTF-8"));
+    void saveShelf(String json) throws IOException { write("index.json", json.getBytes("UTF-8")); }
+
+    Shelf loadShelf() throws Exception {
+        File f = new File(dir, "index.json"), order = new File(dir, "order");
+        if (f.exists()) return Shelf.read(text(f));
+        Shelf s = new Shelf();
+        int number = 0;
+        if (order.exists()) for (String l : text(order).split("\n")) if (!l.trim().isEmpty()) { // app 1.x had pages in one row
+            Shelf.Note n = new Shelf.Note(Long.parseLong(l.trim()), "Page " + ++number);
+            Page p = load(n.id);
+            n.edited = p.edited;
+            if (!p.strokes.isEmpty()) s.notes.add(n);
+        }
+        s.sort();
+        return s;
+    }
+
+    private static String text(File f) throws IOException {
+        byte[] b = new byte[(int) f.length()];
+        DataInputStream in = new DataInputStream(new FileInputStream(f));
+        try { in.readFully(b); } finally { in.close(); }
+        return new String(b, "UTF-8");
     }
 
     /** A page file that cannot be read to its end is kept aside under another name. The lines before the damage stay. */
-    ArrayList<Page> load() throws IOException {
-        ArrayList<Page> out = new ArrayList<Page>();
-        File order = new File(dir, "order");
-        if (!order.exists()) return out;
-        BufferedReader r = new BufferedReader(new FileReader(order));
-        try {
-            for (String l; (l = r.readLine()) != null; ) {
-                Page p = new Page(Long.parseLong(l.trim()));
-                File f = new File(dir, "page-" + p.id);
-                if (f.exists()) {
-                    try { read(p, f); } catch (IOException e) {
-                        f.renameTo(new File(dir, "damaged-" + p.id));
-                        savePage(p);
-                    }
-                }
-                out.add(p);
-            }
-        } finally { r.close(); }
-        return out;
+    Page load(long id) throws IOException {
+        Page p = new Page(id);
+        File f = new File(dir, "page-" + id);
+        if (f.exists()) try { read(p, f); } catch (IOException e) {
+            f.renameTo(new File(dir, "damaged-" + id));
+            savePage(p);
+        }
+        return p;
     }
 
     private static void read(Page p, File f) throws IOException {
@@ -91,12 +99,13 @@ final class Store {
                 for (int i = 0; i < n; i++) {
                     s.minX = Math.min(s.minX, s.pts[3 * i]); s.maxX = Math.max(s.maxX, s.pts[3 * i]);
                     s.minY = Math.min(s.minY, s.pts[3 * i + 1]); s.maxY = Math.max(s.maxY, s.pts[3 * i + 1]);
+                    s.pad = Math.max(s.pad, s.pts[3 * i + 2] / 2 + 1);
                 }
                 p.strokes.add(s);
             }
         } finally { in.close(); }
     }
 
-    /** Removed pages stay on the tablet as trash-<id>. */
+    /** Removed notes stay on the tablet as trash-<id>. */
     void trash(long id) { new File(dir, "page-" + id).renameTo(new File(dir, "trash-" + id)); }
 }

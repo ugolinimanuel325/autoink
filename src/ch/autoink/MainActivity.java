@@ -1,13 +1,12 @@
 package ch.autoink;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.*;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.*;
 import android.provider.DocumentsContract;
+import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
@@ -15,30 +14,41 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.*;
 
-public final class MainActivity extends Activity implements InkView.Listener {
+/** Puts the parts together: the paper, the tools over it, the desk with all notes, saving, Drive and updates. */
+public final class MainActivity extends Activity implements InkView.Listener, Library.Host {
     static final int PICK = 1;
     static final long QUIET = 3000, LONGEST = 20000, RETRY = 30000;
-    static final int[] COLORS = {0xff111111, 0xff1a4fd0, 0xffd02020, 0xff0a8040};
+    static final int HIGHLIGHTER = 4, ERASER = -1, LASSO = -2; // 0 to 3 are the pens
 
     final Handler ui = new Handler(Looper.getMainLooper());
-    /** One worker does all writing, in order. It is shared, so a new window never writes next to an old one. */
-    static final ExecutorService worker = Executors.newSingleThreadExecutor();
+    /** All files of the app are read and written on this one thread, in order, also across a restart of the window. */
+    static final ExecutorService disk = Executors.newSingleThreadExecutor();
+    /** Drive can be slow, so it has its own thread. */
+    static final ExecutorService drive = Executors.newSingleThreadExecutor();
+    static final ExecutorService net = Executors.newSingleThreadExecutor();
+    private static final Pdf pdf = new Pdf(); // used on the Drive thread only
 
     Store store;
     SharedPreferences prefs;
-    ArrayList<Page> pages;
-    int at;
+    Shelf shelf;
+    Shelf.Note note; // the open note, or null while there is none
+    Page page;
     InkView ink;
-    TextView status, banner, updateBar, pageNo;
+    Library library;
     Updater.Release update;
-    View eraserButton, lassoButton;
-    LinearLayout lassoBar, panel; // the panel holds all tools and messages and hides while the pen writes
-    TextView dot;                  // stands for the panel while it is hidden
-    private int tool;
+
+    LinearLayout panel, lassoBar, messages;
+    FrameLayout dot;
+    TextView noteName, banner, updateBar, trouble;
+    final View[] tools = new View[7]; // pens, highlighter, eraser, lasso
     final TextView[] lassoButtons = new TextView[4]; // cut, copy, delete, paste
-    final View[] pens = new View[COLORS.length];
+    private LinearLayout stack, wide, narrow, nameBox, toolBox, settingsBox;
+    private HorizontalScrollView toolScroll;
+    private ImageView dotIcon;
+    private View dotBadge;
+    private int tool;
     private long waitingSince;
-    private boolean pageDirty;
+    private boolean inkDirty;
     private String localError;
 
     private final Runnable saveTask = new Runnable() { public void run() { saveLocal(); } };
@@ -49,73 +59,132 @@ public final class MainActivity extends Activity implements InkView.Listener {
         prefs = getSharedPreferences("autoink", MODE_PRIVATE);
         store = new Store(new File(getFilesDir(), "notes"));
         try {
-            // Wait for writes that an earlier window left in the queue, then read.
-            pages = worker.submit(new Callable<ArrayList<Page>>() {
-                public ArrayList<Page> call() throws IOException { return store.load(); }
-            }).get();
+            shelf = disk.submit(new Callable<Shelf>() { public Shelf call() throws Exception { return store.loadShelf(); } }).get();
         } catch (Exception e) {
             // Never start empty over notes that exist but could not be read.
-            TextView t = new TextView(this);
+            TextView t = Look.text(this, "The notes on this tablet could not be opened. Nothing was changed.\n\n" + e, 18, Look.INK, Look.TEXT);
             t.setPadding(60, 60, 60, 60);
-            t.setTextSize(18);
-            t.setText("The notes on this tablet could not be opened. Nothing was changed.\n\n" + e);
             setContentView(t);
             return;
         }
         buildViews();
-        if (pages.isEmpty()) addPage();
-        else go(Math.max(0, Math.min(pages.size() - 1, prefs.getInt("at", 0))));
         pen(0);
         ink.fingerDraws = prefs.getBoolean("finger", false);
         ink.plain = prefs.getBoolean("plain", false);
+        Shelf.Note last = shelf.find(prefs.getLong("open", 0));
+        if (last != null) openNote(last);
+        else if (shelf.notes.isEmpty()) newNote(null);
+        else showDesk(true);
         showState();
         if (prefs.getBoolean("dirty", false)) syncSoon();
     }
 
-    // ---- pages
+    // ---- notes
 
-    private void addPage() {
-        long id = System.currentTimeMillis();
-        for (Page p : pages) id = Math.max(id, p.id + 1);
-        pages.add(new Page(id));
-        saveOrder();
-        go(pages.size() - 1);
+    @Override public Shelf shelf() { return shelf; }
+
+    @Override public void newNote(String folder) {
+        String name = new SimpleDateFormat("d MMM, HH:mm", Locale.ENGLISH).format(new Date());
+        openNote(shelf.add(name, folder));
+        saveShelf();
     }
 
-    private void go(int i) {
+    @Override public void openNote(final Shelf.Note n) {
+        if (n != note) {
+            closeNote();
+            try { page = disk.submit(new Callable<Page>() { public Page call() throws IOException { return store.load(n.id); } }).get(); }
+            catch (Exception e) { say("This note could not be opened: " + e.getMessage()); return; }
+            page.edited = n.edited;
+            note = n;
+            prefs.edit().putLong("open", n.id).apply();
+            ink.show(page);
+        }
+        noteName.setText(n.title());
+        showDesk(false);
+        open(true);
+    }
+
+    /** Saves the open note. One that was never written on disappears again. */
+    private void closeNote() {
         ink.finish(false);
+        ink.unselect();
         saveLocal();
-        at = i;
-        prefs.edit().putInt("at", at).apply();
-        ink.show(pages.get(at));
-        pageNo.setText((at + 1) + " / " + pages.size());
+        if (note != null && note.fresh) {
+            shelf.notes.remove(note);
+            saveShelf();
+        }
+        note = null;
+        page = null;
     }
 
-    private void removePage() {
-        new AlertDialog.Builder(this).setMessage("Remove page " + (at + 1) + "? It also disappears from the PDF in Drive.")
-                .setNegativeButton("Keep", null)
-                .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        ink.finish(false);
-                        saveLocal();
-                        final long id = pages.remove(at).id;
-                        saveOrder();
-                        worker.execute(new Runnable() { public void run() { store.trash(id); } });
-                        if (pages.isEmpty()) addPage();
-                        else go(Math.min(at, pages.size() - 1));
-                        markDirty();
-                    }
-                }).show();
+    void showDesk(boolean yes) {
+        if (yes) {
+            closeNote();
+            prefs.edit().putLong("open", 0).apply();
+        }
+        LinearLayout to = yes ? library.messages : stack;
+        if (messages.getParent() != to) {
+            ((ViewGroup) messages.getParent()).removeView(messages);
+            to.addView(messages, yes ? 0 : 1);
+        }
+        if (yes) { messages.setAlpha(1); messages.setTag(null); messages.setVisibility(View.VISIBLE); library.refresh(); }
+        Look.show(library, yes);
     }
+
+    boolean onDesk() { return note == null; }
+
+    @Override public void shelfChanged() {
+        saveShelf();
+        markDirty(); // names and folders stand in the PDF
+        if (onDesk()) library.refresh(); else noteName.setText(note.title());
+    }
+
+    @Override public void noteMenu(final Shelf.Note n) {
+        new Sheet(this, n.name)
+                .row("Rename", null, new Runnable() { public void run() {
+                    Sheet.ask(MainActivity.this, "Rename note", n.name, "Rename", new Sheet.Answer() { public void is(String name) { n.name = name; n.fresh = false; shelfChanged(); } });
+                } })
+                .row("Move to folder", n.folder.isEmpty() ? "In no folder now" : "In " + n.folder + " now", new Runnable() { public void run() { folders(n); } })
+                .row("Delete", "It also leaves the PDF in Drive", new Runnable() { public void run() {
+                    new Sheet(MainActivity.this, "Delete \"" + n.name + "\"?")
+                            .row("Delete", null, new Runnable() { public void run() { delete(n); } })
+                            .row("Keep", null, new Runnable() { public void run() { } }).show();
+                } }).show();
+    }
+
+    private void folders(final Shelf.Note n) {
+        Sheet s = new Sheet(this, "Move to folder");
+        for (final String f : shelf.folders)
+            s.row(f, null, f.equals(n.folder), new Runnable() { public void run() { n.folder = f; shelfChanged(); } });
+        if (!n.folder.isEmpty()) s.row("No folder", null, new Runnable() { public void run() { n.folder = ""; shelfChanged(); } });
+        s.row("New folder", null, new Runnable() { public void run() { library.newFolder(n); } }).show();
+    }
+
+    private void delete(final Shelf.Note n) {
+        if (n == note) showDesk(true);
+        shelf.notes.remove(n);
+        disk.execute(new Runnable() { public void run() { store.trash(n.id); } });
+        shelfChanged();
+    }
+
+    @Override public ArrayList<Stroke> inkOf(final long id) throws Exception {
+        return disk.submit(new Callable<ArrayList<Stroke>>() { public ArrayList<Stroke> call() throws IOException { return store.load(id).strokes; } }).get();
+    }
+
+    @Override public void onBackPressed() { if (library == null || onDesk()) super.onBackPressed(); else showDesk(true); }
 
     // ---- saving on the tablet
 
     @Override public void penDown() {
         if (localError == null) open(false);
-        ui.removeCallbacks(syncTask); if (waitingSince > 0) scheduleSync(); }
+        ui.removeCallbacks(syncTask);
+        if (waitingSince > 0) scheduleSync();
+    }
 
     @Override public void changed() {
-        pageDirty = true;
+        inkDirty = true;
+        note.edited = page.edited;
+        note.fresh = false;
         ui.removeCallbacks(saveTask);
         ui.postDelayed(saveTask, 250);
         markDirty();
@@ -123,25 +192,30 @@ public final class MainActivity extends Activity implements InkView.Listener {
 
     private void saveLocal() {
         ui.removeCallbacks(saveTask);
-        if (!pageDirty) return;
-        pageDirty = false;
-        final Page p = pages.get(at).snapshot();
+        if (!inkDirty) return;
+        inkDirty = false;
+        final Page p = page.snapshot();
         write(new Callable<Void>() { public Void call() throws IOException { store.savePage(p); return null; } });
+        saveShelf();
     }
 
-    private void saveOrder() {
-        final ArrayList<Long> ids = new ArrayList<Long>();
-        for (Page p : pages) ids.add(p.id);
-        write(new Callable<Void>() { public Void call() throws IOException { store.saveOrder(ids); return null; } });
+    private void saveShelf() {
+        final String json;
+        try { json = shelf.write(); } catch (org.json.JSONException e) { throw new IllegalStateException(e); }
+        write(new Callable<Void>() { public Void call() throws IOException { store.saveShelf(json); return null; } });
     }
 
     private void write(final Callable<Void> job) {
-        worker.execute(new Runnable() {
+        disk.execute(new Runnable() {
             public void run() {
                 String error = null;
-                try { job.call(); } catch (Exception e) { error = "NOT SAVED on the tablet: " + e.getMessage(); }
+                try { job.call(); } catch (Exception e) { error = "Not saved on the tablet: " + e.getMessage(); }
                 final String result = error;
-                ui.post(new Runnable() { public void run() { localError = result; showState(); } });
+                ui.post(new Runnable() { public void run() {
+                    if (result == null && localError == null) return;
+                    localError = result;
+                    showState();
+                } });
             }
         });
     }
@@ -171,18 +245,23 @@ public final class MainActivity extends Activity implements InkView.Listener {
         waitingSince = 0;
         final String uri = prefs.getString("uri", null);
         if (uri == null || !prefs.getBoolean("dirty", false)) return;
-        final ArrayList<Page> copy = new ArrayList<Page>();
-        for (Page p : pages) copy.add(p.snapshot());
+        shelf.sort();
+        final ArrayList<Shelf.Note> list = new ArrayList<Shelf.Note>();
+        for (Shelf.Note n : shelf.notes) list.add(n.copy());
+        final Page open = page == null ? null : page.snapshot();
         final long change = prefs.getLong("change", 0);
         final ContentResolver files = getApplicationContext().getContentResolver();
-        worker.execute(new Runnable() {
+        drive.execute(new Runnable() {
             public void run() {
                 Exception error = null;
                 try {
-                    byte[] pdf = Pdf.make(copy);
+                    byte[] data = pdf.make(list, new Pdf.Source() { public Page load(final long id) throws Exception {
+                        if (open != null && open.id == id) return open;
+                        return disk.submit(new Callable<Page>() { public Page call() throws IOException { return store.load(id); } }).get();
+                    } });
                     OutputStream o = files.openOutputStream(Uri.parse(uri), "wt");
                     if (o == null) throw new IOException("Drive did not open the file");
-                    try { o.write(pdf); } finally { o.close(); }
+                    try { o.write(data); } finally { o.close(); }
                     // Written here, not on the screen's thread, so it also holds when the app is closing.
                     if (prefs.getLong("change", 0) == change) prefs.edit().putBoolean("dirty", false).apply();
                     prefs.edit().putLong("sent", System.currentTimeMillis()).remove("error").apply();
@@ -209,7 +288,7 @@ public final class MainActivity extends Activity implements InkView.Listener {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("application/pdf").putExtra(Intent.EXTRA_TITLE, "AutoInk.pdf");
         try { startActivityForResult(i, PICK); }
-        catch (ActivityNotFoundException e) { toast("This device has no file picker."); }
+        catch (ActivityNotFoundException e) { say("This device has no file picker."); }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -218,31 +297,48 @@ public final class MainActivity extends Activity implements InkView.Listener {
         if (!String.valueOf(u.getAuthority()).startsWith("com.google.android.apps.docs")) {
             // The picker has just made this empty file for us in the wrong place.
             try { DocumentsContract.deleteDocument(getContentResolver(), u); } catch (Exception ignored) { }
-            new AlertDialog.Builder(this).setMessage("That place is not Google Drive, so Claude could not read it. "
-                    + "Try again and choose Drive in the menu (three lines) at the top left.")
-                    .setPositiveButton("OK", null).show();
+            new Sheet(this, "That was not Google Drive").say("Claude could not read the notes there. Open the menu with the three lines at the top left and choose Drive.")
+                    .row("Try again", null, new Runnable() { public void run() { connect(); } }).show();
             return;
         }
         try {
             getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         } catch (SecurityException e) {
-            toast("Drive allowed this only until the tablet restarts.");
+            say("Drive allowed this only until the tablet restarts.");
         }
         prefs.edit().putString("uri", u.toString()).putBoolean("dirty", true).remove("error").remove("sent").apply();
         sync();
         showState();
     }
 
-    // ---- updates
+    private String driveState() {
+        if (prefs.getString("uri", null) == null) return "Not connected, the notes are only on this tablet";
+        if (prefs.getString("error", null) != null) return "The last try failed, it goes on by itself";
+        if (prefs.getBoolean("dirty", false)) return "New writing is on its way";
+        return "Up to date since " + new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date(prefs.getLong("sent", 0)));
+    }
 
-    private static final ExecutorService net = Executors.newSingleThreadExecutor();
+    private void showState() {
+        if (banner == null) return;
+        String uri = prefs.getString("uri", null), error = prefs.getString("error", null);
+        boolean lost = "lost".equals(error);
+        banner.setVisibility(uri == null || lost ? View.VISIBLE : View.GONE);
+        banner.setText(lost ? "The PDF in Drive cannot be reached any more. Tap to make a new one."
+                : "Tap to choose the Google Drive folder that Claude reads. Once is enough.");
+        trouble.setVisibility(localError != null || (error != null && !lost) ? View.VISIBLE : View.GONE);
+        trouble.setText(localError != null ? localError : "Drive cannot be reached at the moment. Your notes are safe on the tablet, AutoInk keeps trying.");
+        showDot();
+        if (localError != null) open(true);
+    }
+
+    // ---- updates
 
     /** Quietly once per start and at most every hour, or with an answer in any case when asked for. */
     void lookForUpdate(final boolean asked) {
         long now = System.currentTimeMillis();
         if (!asked && Math.abs(now - prefs.getLong("looked", 0)) < 3600000) return;
         prefs.edit().putLong("looked", now).apply();
-        if (asked) toast("Looking for an update");
+        if (asked) say("Looking for an update");
         net.execute(new Runnable() {
             public void run() {
                 Updater.Release r = null;
@@ -255,9 +351,10 @@ public final class MainActivity extends Activity implements InkView.Listener {
                         if (isDestroyed()) return;
                         if (found != null && found.code > Updater.installed(MainActivity.this)) {
                             update = found;
-                            showUpdate("Version " + found.name + " is ready. Tap here to install it."
+                            showUpdate("Version " + found.name + " is ready. Tap to install it."
                                     + (found.news.isEmpty() ? "" : "\n" + found.news));
-                        } else if (asked) toast(error != null ? "Could not look for an update: " + error : "This is the newest version.");
+                            if (asked) open(true);
+                        } else if (asked) say(error != null ? "Could not look for an update: " + error : "This is the newest version.");
                     }
                 });
             }
@@ -269,8 +366,8 @@ public final class MainActivity extends Activity implements InkView.Listener {
     void installUpdate() {
         if (update == null) return;
         if (!Updater.allowed(this)) {
-            toast("Turn on \"Allow from this source\", go back and tap the green bar again.");
-            try { startActivity(Updater.allow(this)); } catch (ActivityNotFoundException e) { toast("Allow AutoInk to install apps in the settings."); }
+            say("Turn on \"Allow from this source\", go back and tap the yellow slip again.");
+            try { startActivity(Updater.allow(this)); } catch (ActivityNotFoundException e) { say("Allow AutoInk to install apps in the settings."); }
             return;
         }
         ink.finish(false);
@@ -280,7 +377,7 @@ public final class MainActivity extends Activity implements InkView.Listener {
         updateBar.setText("Downloading version " + r.name);
         net.execute(new Runnable() {
             public void run() {
-                String text = "Version " + r.name + " is ready. Tap here to install it.";
+                String text = "Version " + r.name + " is ready. Tap to install it.";
                 try { Updater.install(app, r); }
                 catch (Exception e) { text = "The update did not work: " + e.getMessage() + ". Tap to try again."; }
                 final String result = text;
@@ -289,28 +386,7 @@ public final class MainActivity extends Activity implements InkView.Listener {
         });
     }
 
-    private void showState() {
-        if (status == null) return;
-        String uri = prefs.getString("uri", null), error = prefs.getString("error", null);
-        boolean lost = "lost".equals(error);
-        banner.setVisibility(uri == null || lost ? View.VISIBLE : View.GONE);
-        banner.setText(lost ? "The PDF in Drive cannot be reached any more. Tap to make a new one."
-                : "Tap here once to choose the Google Drive folder that Claude reads.");
-        long sent = prefs.getLong("sent", 0);
-        String when = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date(sent));
-        String s;
-        if (localError != null) s = localError;
-        else if (uri == null) s = "Saved on tablet only";
-        else if (error != null) s = "Drive failed, trying again";
-        else if (prefs.getBoolean("dirty", false)) s = "Sending soon";
-        else s = "Given to Drive " + when;
-        status.setText(s);
-        // The bar mentions Drive only when something is wrong. The settings always tell.
-        status.setVisibility(localError != null || (uri != null && error != null) ? View.VISIBLE : View.GONE);
-        status.setTextColor(localError != null || error != null ? 0xffb00020 : 0xff4a5560);
-        showDot();
-        if (localError != null) open(true);
-    }
+    // ---- the window
 
     /** Leaving the app sends at once. */
     @Override protected void onStop() {
@@ -331,77 +407,6 @@ public final class MainActivity extends Activity implements InkView.Listener {
 
     @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); super.onDestroy(); }
 
-    // ---- views
-
-    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
-
-    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
-
-    private TextView button(LinearLayout bar, String label, String description, View.OnClickListener l) {
-        TextView t = new TextView(this);
-        t.setText(label);
-        t.setContentDescription(description);
-        t.setTextSize(16);
-        t.setTextColor(0xff1c2530);
-        t.setGravity(Gravity.CENTER);
-        t.setMinWidth(dp(48));
-        t.setPadding(dp(7), 0, dp(7), 0);
-        t.setOnClickListener(l);
-        bar.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)));
-        return t;
-    }
-
-    private View icon(LinearLayout bar, int picture, String description, View.OnClickListener l) {
-        ImageView v = new ImageView(this);
-        v.setImageResource(picture);
-        v.setScaleType(ImageView.ScaleType.CENTER);
-        v.setContentDescription(description);
-        v.setOnClickListener(l);
-        bar.addView(v, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        return v;
-    }
-
-    private GradientDrawable box(int fill, int line) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(fill);
-        g.setCornerRadius(dp(8));
-        g.setStroke(dp(2), line);
-        return g;
-    }
-
-    static final int ERASER = -1, LASSO = -2;
-
-    private void pen(int which) {
-        ink.finish(false);
-        ink.unselect();
-        ink.eraser = which == ERASER;
-        ink.lasso = which == LASSO;
-        if (which >= 0) ink.color = COLORS[which];
-        for (int i = 0; i < pens.length; i++) pens[i].setBackground(box(i == which ? 0xffdce6f5 : 0, i == which ? 0xff4a78c0 : 0));
-        tool = which;
-        mark(eraserButton, which == ERASER);
-        mark(lassoButton, which == LASSO);
-        selection();
-        showDot();
-    }
-
-    // ---- full screen
-
-    void open(boolean yes) {
-        panel.setVisibility(yes ? View.VISIBLE : View.GONE);
-        dot.setVisibility(yes ? View.GONE : View.VISIBLE);
-    }
-
-    /** Shows the present tool, and "!" when the panel has something to say. */
-    private void showDot() {
-        boolean message = banner.getVisibility() == View.VISIBLE || updateBar.getVisibility() == View.VISIBLE
-                || prefs.getString("error", null) != null || localError != null;
-        dot.setText((tool < 0 ? "" : "\u25CF") + (message ? " !" : ""));
-        dot.setTextSize(20);
-        dot.setCompoundDrawablesWithIntrinsicBounds(tool == ERASER ? R.drawable.eraser : tool == LASSO ? R.drawable.lasso : 0, 0, 0, 0);
-        dot.setTextColor(tool < 0 ? 0xff1c2530 : COLORS[tool]);
-    }
-
     @Override public void onWindowFocusChanged(boolean has) {
         super.onWindowFocusChanged(has);
         if (has) fullScreen();
@@ -419,7 +424,33 @@ public final class MainActivity extends Activity implements InkView.Listener {
         } catch (Exception ignored) { }
     }
 
-    private void mark(View v, boolean on) { v.setBackground(box(on ? 0xffdce6f5 : 0, on ? 0xff4a78c0 : 0)); }
+    // ---- the tools
+
+    /** The tools and messages over the paper. They leave when the pen comes and stay behind one small button. */
+    void open(boolean yes) {
+        Look.show(panel, yes);
+        if (!onDesk()) Look.show(messages, yes);
+        Look.show(dot, !yes);
+    }
+
+    private void showDot() {
+        dotIcon.setImageResource(tool == ERASER ? R.drawable.eraser : tool == LASSO ? R.drawable.lasso : tool == HIGHLIGHTER ? R.drawable.highlighter : R.drawable.pen);
+        if (tool >= 0 && tool < HIGHLIGHTER) dotIcon.setColorFilter(Look.PENS[tool]); else dotIcon.clearColorFilter();
+        boolean message = banner.getVisibility() == View.VISIBLE || updateBar.getVisibility() == View.VISIBLE || trouble.getVisibility() == View.VISIBLE;
+        dotBadge.setVisibility(message ? View.VISIBLE : View.GONE);
+    }
+
+    void pen(int which) {
+        ink.finish(false);
+        ink.unselect();
+        tool = which;
+        ink.eraser = which == ERASER;
+        ink.lasso = which == LASSO;
+        if (which >= 0) ink.color = which == HIGHLIGHTER ? Look.HIGHLIGHT : Look.PENS[which];
+        for (int i = 0; i < 7; i++) Look.chosen(tools[i], i == (which >= 0 ? which : which == ERASER ? 5 : 6));
+        selection();
+        showDot();
+    }
 
     /** The small bar over the page offers only what is possible now. */
     @Override public void selection() {
@@ -430,148 +461,185 @@ public final class MainActivity extends Activity implements InkView.Listener {
 
     private void step(boolean undo) {
         ink.finish(false);
-        Page p = pages.get(at);
-        if (undo ? p.step(p.undo, p.redo) : p.step(p.redo, p.undo)) { ink.refresh(); changed(); }
+        if (undo ? page.step(page.undo, page.redo) : page.step(page.redo, page.undo)) { ink.refresh(); changed(); }
     }
 
-    private void buildViews() {
-        panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setClickable(true); // nothing goes through to the paper
-
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        String[] names = {"Black pen", "Blue pen", "Red pen", "Green pen"};
-        for (int i = 0; i < COLORS.length; i++) {
-            final int k = i;
-            TextView t = button(bar, "\u25CF", names[i], new View.OnClickListener() { public void onClick(View v) { pen(k); } });
-            t.setTextSize(24);
-            t.setTextColor(COLORS[i]);
-            pens[i] = t;
-        }
-        View line = new View(this);
-        line.setBackgroundColor(0xffc4ccd6);
-        LinearLayout.LayoutParams thin = new LinearLayout.LayoutParams(dp(1), dp(24));
-        thin.leftMargin = thin.rightMargin = dp(8);
-        bar.addView(line, thin);
-        eraserButton = icon(bar, R.drawable.eraser, "Eraser", new View.OnClickListener() { public void onClick(View v) { pen(ERASER); } });
-        lassoButton = icon(bar, R.drawable.lasso, "Lasso", new View.OnClickListener() { public void onClick(View v) { pen(LASSO); } });
-        icon(bar, R.drawable.undo, "Undo", new View.OnClickListener() { public void onClick(View v) { step(true); } });
-        icon(bar, R.drawable.redo, "Redo", new View.OnClickListener() { public void onClick(View v) { step(false); } });
-        HorizontalScrollView scroll = new HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.addView(bar);
-
-        LinearLayout top = new LinearLayout(this);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(scroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        status = new TextView(this);
-        status.setTextSize(12);
-        status.setMaxWidth(dp(150));
-        status.setPadding(dp(8), 0, dp(8), 0);
-        top.addView(status);
-        pageNo = button(top, "", "Pages", new View.OnClickListener() { public void onClick(View v) { pagesMenu(); } });
-        icon(top, R.drawable.settings, "Settings", new View.OnClickListener() { public void onClick(View v) { settings(); } });
-        top.setBackgroundColor(0xf5f3f5f8);
-        panel.addView(top);
-
-        banner = new TextView(this);
-        banner.setTextSize(16);
-        banner.setTextColor(Color.WHITE);
-        banner.setBackgroundColor(0xff2a5db0);
-        banner.setPadding(dp(16), dp(12), dp(16), dp(12));
-        banner.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { connect(); } });
-        panel.addView(banner);
-
-        updateBar = new TextView(this);
-        updateBar.setTextSize(16);
-        updateBar.setTextColor(Color.WHITE);
-        updateBar.setBackgroundColor(0xff0a7048);
-        updateBar.setPadding(dp(16), dp(12), dp(16), dp(12));
-        updateBar.setVisibility(View.GONE);
-        updateBar.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { installUpdate(); } });
-        panel.addView(updateBar);
-
-        ink = new InkView(this);
-        ink.listener = this;
-        lassoBar = new LinearLayout(this);
-        lassoBar.setBackground(box(0xffffffff, 0xff4a78c0));
-        lassoBar.setPadding(dp(6), 0, dp(6), 0);
-        lassoButtons[0] = button(lassoBar, "Cut", "Cut", new View.OnClickListener() { public void onClick(View v) { ink.copy(); ink.delete(); } });
-        lassoButtons[1] = button(lassoBar, "Copy", "Copy", new View.OnClickListener() { public void onClick(View v) { ink.copy(); toast("Copied. Paste puts it into the middle of the screen, on any page."); } });
-        lassoButtons[2] = button(lassoBar, "Delete", "Delete", new View.OnClickListener() { public void onClick(View v) { ink.delete(); } });
-        lassoButtons[3] = button(lassoBar, "Paste", "Paste", new View.OnClickListener() { public void onClick(View v) { ink.paste(); } });
-        lassoBar.setVisibility(View.GONE);
-        dot = new TextView(this);
-        dot.setContentDescription("Show the tools");
-        dot.setGravity(Gravity.CENTER);
-        dot.setMinWidth(dp(44));
-        dot.setPadding(dp(8), 0, dp(8), 0);
-        dot.setBackground(box(0xd8ffffff, 0x604a78c0));
-        dot.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(true); } });
-
-        // Everything floats over the paper, so the paper has the whole screen and never jumps.
-        LinearLayout stack = new LinearLayout(this);
-        stack.setOrientation(LinearLayout.VERTICAL);
-        stack.addView(panel);
-        LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        under.gravity = Gravity.CENTER_HORIZONTAL;
-        under.topMargin = dp(8);
-        stack.addView(lassoBar, under);
-        FrameLayout root = new FrameLayout(this);
-        root.addView(ink);
-        root.addView(stack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44), Gravity.TOP | Gravity.RIGHT);
-        corner.topMargin = corner.rightMargin = dp(8);
-        root.addView(dot, corner);
-        open(true);
-        setContentView(root);
-    }
-
-    // ---- menus
-
-    /** A list to choose from. Every label is followed by what it does. */
-    private void menu(String title, Object... entries) {
-        final ArrayList<String> labels = new ArrayList<String>();
-        final ArrayList<Runnable> jobs = new ArrayList<Runnable>();
-        for (int i = 0; i < entries.length; i += 2) if (entries[i] != null) {
-            labels.add((String) entries[i]);
-            jobs.add((Runnable) entries[i + 1]);
-        }
-        new AlertDialog.Builder(this).setTitle(title).setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
-            public void onClick(DialogInterface d, int which) { jobs.get(which).run(); }
-        }).show();
-    }
-
-    void newPage() { addPage(); markDirty(); }
-
-    private void pagesMenu() {
-        menu("Page " + (at + 1) + " of " + pages.size(),
-                at < pages.size() - 1 ? "Next page" : null, new Runnable() { public void run() { go(at + 1); } },
-                at > 0 ? "Previous page" : null, new Runnable() { public void run() { go(at - 1); } },
-                "New page", new Runnable() { public void run() { newPage(); } },
-                "Remove this page", new Runnable() { public void run() { removePage(); } });
-    }
-
-    private void settings() {
-        menu("Settings",
-                "Paper: " + (ink.plain ? "plain" : "squares"), new Runnable() { public void run() {
+    @Override public void settings() {
+        new Sheet(this, "Settings")
+                .row("Paper", ink.plain ? "Plain" : "Squares", new Runnable() { public void run() {
                     ink.plain = !ink.plain;
                     prefs.edit().putBoolean("plain", ink.plain).apply();
                     ink.invalidate();
-                } },
-                "Write with a finger: " + (ink.fingerDraws ? "on" : "off"), new Runnable() { public void run() {
+                } })
+                .row("Write with a finger", ink.fingerDraws ? "On" : "Off", new Runnable() { public void run() {
                     ink.fingerDraws = !ink.fingerDraws;
                     prefs.edit().putBoolean("finger", ink.fingerDraws).apply();
-                } },
-                "Send to Drive now (" + status.getText() + ")", new Runnable() { public void run() {
+                } })
+                .row("Send to Drive now", driveState(), new Runnable() { public void run() {
                     ink.finish(false);
                     saveLocal();
                     prefs.edit().putBoolean("dirty", true).apply();
                     sync();
                     showState();
-                } },
-                "Choose another Drive folder", new Runnable() { public void run() { connect(); } },
-                "Look for an update (this is " + Updater.version(this) + ")", new Runnable() { public void run() { lookForUpdate(true); } });
+                } })
+                .row("Change the Drive folder", "Makes a new AutoInk.pdf where you choose", new Runnable() { public void run() { connect(); } })
+                .row("Look for an update", "This is version " + Updater.version(this), new Runnable() { public void run() { lookForUpdate(true); } })
+                .show();
     }
+
+    // ---- views
+
+    private int dp(float v) { return Look.dp(this, v); }
+
+    private void say(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+    private View tool(LinearLayout bar, int picture, String name, View.OnClickListener l) {
+        ImageView v = Look.icon(this, picture, name, l);
+        bar.addView(v, Look.size(dp(46), dp(48)));
+        return v;
+    }
+
+    private void divider(LinearLayout bar) {
+        View line = new View(this);
+        line.setBackgroundColor(Look.LINE);
+        bar.addView(line, Look.margins(Look.size(dp(1), dp(24)), dp(7), 0, dp(7), 0));
+    }
+
+    private TextView slip(int fill, int color, View.OnClickListener l) {
+        TextView t = Look.text(this, "", 15, color, Look.LABEL);
+        t.setBackground(Look.shape(this, fill, 14, 0));
+        t.setElevation(dp(4));
+        t.setPadding(dp(18), dp(13), dp(18), dp(13));
+        t.setVisibility(View.GONE);
+        if (l != null) t.setOnClickListener(l);
+        messages.addView(t, Look.margins(Look.size(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT), dp(8), dp(8), dp(8), 0));
+        return t;
+    }
+
+    private void buildViews() {
+        ink = new InkView(this);
+        ink.listener = this;
+
+        nameBox = Look.floating(Look.row(this), 16);
+        nameBox.setPadding(dp(4), 0, dp(6), 0);
+        tool(nameBox, R.drawable.notes, "All notes", new View.OnClickListener() { public void onClick(View v) { showDesk(true); } });
+        noteName = Look.text(this, "", 16, Look.INK, Look.NAME);
+        noteName.setSingleLine(true);
+        noteName.setEllipsize(TextUtils.TruncateAt.END);
+        noteName.setMaxWidth(dp(176));
+        noteName.setGravity(Gravity.CENTER_VERTICAL);
+        noteName.setPadding(dp(4), 0, dp(10), 0);
+        noteName.setContentDescription("This note");
+        noteName.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { noteMenu(note); } });
+        nameBox.addView(noteName, Look.size(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)));
+
+        toolBox = Look.row(this);
+        toolBox.setPadding(dp(6), 0, dp(6), 0);
+        String[] names = {"Black pen", "Blue pen", "Red pen", "Green pen", "Highlighter"};
+        for (int i = 0; i < 5; i++) {
+            final int k = i;
+            tools[i] = tool(toolBox, i == HIGHLIGHTER ? R.drawable.highlighter : R.drawable.pen, names[i], new View.OnClickListener() { public void onClick(View v) { pen(k); } });
+            if (i < HIGHLIGHTER) ((ImageView) tools[i]).setColorFilter(Look.PENS[i]);
+        }
+        divider(toolBox);
+        tools[5] = tool(toolBox, R.drawable.eraser, "Eraser", new View.OnClickListener() { public void onClick(View v) { pen(ERASER); } });
+        tools[6] = tool(toolBox, R.drawable.lasso, "Lasso", new View.OnClickListener() { public void onClick(View v) { pen(LASSO); } });
+        divider(toolBox);
+        tool(toolBox, R.drawable.undo, "Undo", new View.OnClickListener() { public void onClick(View v) { step(true); } });
+        tool(toolBox, R.drawable.redo, "Redo", new View.OnClickListener() { public void onClick(View v) { step(false); } });
+        toolScroll = Look.floating(new HorizontalScrollView(this), 16);
+        toolScroll.setHorizontalScrollBarEnabled(false);
+        toolScroll.setClipToOutline(true);
+        toolScroll.addView(toolBox);
+
+        settingsBox = Look.floating(Look.row(this), 16);
+        tool(settingsBox, R.drawable.settings, "Settings", new View.OnClickListener() { public void onClick(View v) { settings(); } });
+
+        panel = Look.column(this);
+        wide = Look.row(this);
+        narrow = Look.row(this);
+        panel.addView(wide);
+        panel.addView(narrow, Look.size(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        for (LinearLayout l : new LinearLayout[]{panel, wide, narrow}) { l.setClipChildren(false); l.setClipToPadding(false); } // room for the shadows
+
+        messages = Look.column(this);
+        banner = slip(Look.BLUE, Look.PAPER, new View.OnClickListener() { public void onClick(View v) { connect(); } });
+        updateBar = slip(Look.MARK, Look.INK, new View.OnClickListener() { public void onClick(View v) { installUpdate(); } });
+        trouble = slip(Look.WARN, Look.PAPER, null);
+
+        lassoBar = Look.floating(Look.row(this), 16);
+        lassoBar.setPadding(dp(8), 0, dp(8), 0);
+        String[] acts = {"Cut", "Copy", "Delete", "Paste"};
+        for (int i = 0; i < 4; i++) {
+            final int k = i;
+            TextView t = lassoButtons[i] = Look.text(this, acts[i], 15, Look.INK, Look.LABEL);
+            t.setContentDescription(acts[i]);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(dp(14), 0, dp(14), 0);
+            t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                if (k < 2) ink.copy();
+                if (k == 1) say("Copied. Paste puts it into the middle of the screen, in any note.");
+                if (k == 0 || k == 2) ink.delete();
+                if (k == 3) ink.paste();
+            } });
+            lassoBar.addView(t, Look.size(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46)));
+        }
+        lassoBar.setVisibility(View.GONE);
+
+        // Everything floats over the paper, so the paper has the whole screen and never jumps.
+        stack = Look.column(this);
+        stack.setPadding(dp(4), dp(4), dp(4), dp(12));
+        stack.setClipToPadding(false);
+        stack.setClipChildren(false);
+        stack.addView(panel);
+        stack.addView(messages);
+        LinearLayout.LayoutParams under = Look.margins(Look.size(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT), 0, dp(8), 0, 0);
+        under.gravity = Gravity.CENTER_HORIZONTAL;
+        stack.addView(lassoBar, under);
+
+        dot = Look.floating(new FrameLayout(this), 16);
+        dot.setContentDescription("Show the tools");
+        dotIcon = Look.icon(this, R.drawable.pen, null, null);
+        dot.addView(dotIcon);
+        dotBadge = new View(this);
+        dotBadge.setBackground(Look.shape(this, Look.MARK, 6, Look.INK));
+        FrameLayout.LayoutParams badge = new FrameLayout.LayoutParams(dp(11), dp(11), Gravity.TOP | Gravity.RIGHT);
+        badge.topMargin = badge.rightMargin = dp(5);
+        dot.addView(dotBadge, badge);
+        dot.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(true); } });
+        dot.setVisibility(View.GONE);
+
+        library = new Library(this, this, new File(getFilesDir(), "notes"));
+        library.setElevation(dp(12));
+        library.setVisibility(View.GONE);
+
+        FrameLayout root = new FrameLayout(this);
+        root.setClipChildren(false);
+        root.addView(ink);
+        root.addView(stack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.RIGHT);
+        corner.topMargin = corner.rightMargin = dp(12);
+        root.addView(dot, corner);
+        root.addView(library);
+        arrange();
+        setContentView(root);
+    }
+
+    /** One row where the screen is wide enough, otherwise the tools get a row of their own. */
+    private void arrange() {
+        for (View v : new View[]{nameBox, toolScroll, settingsBox}) if (v.getParent() != null) ((ViewGroup) v.getParent()).removeView(v);
+        wide.removeAllViews();
+        boolean one = Look.screenWidth(this) >= dp(720);
+        wide.setPadding(dp(8), dp(8), dp(8), 0);
+        narrow.setPadding(dp(8), one ? 0 : dp(8), dp(8), 0);
+        wide.addView(nameBox);
+        wide.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
+        if (one) {
+            wide.addView(toolScroll);
+            wide.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
+        } else narrow.addView(toolScroll);
+        wide.addView(settingsBox);
+    }
+
+    @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); if (wide != null) arrange(); }
 }

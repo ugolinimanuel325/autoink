@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- The colours are those of Look.java. -->
     <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorPrimary">#2a5db0</item>
-        <item name="android:colorAccent">#2a5db0</item>
-        <item name="android:statusBarColor">#24324a</item>
-        <item name="android:navigationBarColor">#24324a</item>
+        <item name="android:colorPrimary">#1b2a41</item>
+        <item name="android:colorAccent">#2447b5</item>
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:statusBarColor">#1b2a41</item>
+        <item name="android:navigationBarColor">#1b2a41</item>
     </style>
 </resources>

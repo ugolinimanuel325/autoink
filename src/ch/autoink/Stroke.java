@@ -7,6 +7,7 @@ final class Stroke {
     int n; // samples
     Object shape; // the finished outline, kept by the screen
     float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+    float pad = 2; // how far the ink may reach beyond these limits
 
     Stroke(int color) { this.color = color; }
 
@@ -19,6 +20,7 @@ final class Stroke {
         if (3 * n + 3 > pts.length) pts = java.util.Arrays.copyOf(pts, pts.length * 2);
         pts[3 * n] = x; pts[3 * n + 1] = y; pts[3 * n + 2] = w;
         n++;
+        pad = Math.max(pad, w / 2 + 1);
         minX = Math.min(minX, x); maxX = Math.max(maxX, x);
         minY = Math.min(minY, y); maxY = Math.max(maxY, y);
     }
@@ -34,8 +36,12 @@ final class Stroke {
             s.pts[3 * i + 2] = k * pts[3 * i + 2];
         }
         s.minX = k * minX + dx; s.maxX = k * maxX + dx; s.minY = k * minY + dy; s.maxY = k * maxY + dy;
+        s.pad = Math.max(2, k * pad);
         return s;
     }
+
+    /** Highlighter: drawn under all writing. */
+    boolean marker() { return color >>> 24 == 254; }
 
     /** True if at least half of the line lies inside the closed loop. */
     boolean inside(Stroke loop) {
@@ -56,6 +62,7 @@ final class Stroke {
 
     /** True if the eraser moving from a to b passes within r of this line. */
     boolean hit(float ax, float ay, float bx, float by, float r) {
+        if (marker()) r += pad;
         if (Math.max(ax, bx) + r < minX || Math.min(ax, bx) - r > maxX
                 || Math.max(ay, by) + r < minY || Math.min(ay, by) - r > maxY) return false;
         for (int i = 0; i < n; i++) {
