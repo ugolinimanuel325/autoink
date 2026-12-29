@@ -39,6 +39,11 @@ final class Updater {
         catch (Exception e) { throw new IllegalStateException(e); }
     }
 
+    static String version(Context c) {
+        try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; }
+        catch (Exception e) { throw new IllegalStateException(e); }
+    }
+
     /** Downloads, checks the content and opens Android's question "Update this app?". */
     static void install(Context c, Release r) throws Exception {
         byte[] apk = get("AutoInk-" + r.code + ".apk", 50000000);

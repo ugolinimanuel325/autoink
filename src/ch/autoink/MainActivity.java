@@ -305,6 +305,8 @@ public final class MainActivity extends Activity implements InkView.Listener {
         else if (prefs.getBoolean("dirty", false)) s = "Sending soon";
         else s = "Given to Drive " + when;
         status.setText(s);
+        // The bar mentions Drive only when something is wrong. The settings always tell.
+        status.setVisibility(localError != null || (uri != null && error != null) ? View.VISIBLE : View.GONE);
         status.setTextColor(localError != null || error != null ? 0xffb00020 : 0xff4a5560);
         showDot();
         if (localError != null) open(true);
@@ -349,6 +351,16 @@ public final class MainActivity extends Activity implements InkView.Listener {
         return t;
     }
 
+    private View icon(LinearLayout bar, int picture, String description, View.OnClickListener l) {
+        ImageView v = new ImageView(this);
+        v.setImageResource(picture);
+        v.setScaleType(ImageView.ScaleType.CENTER);
+        v.setContentDescription(description);
+        v.setOnClickListener(l);
+        bar.addView(v, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        return v;
+    }
+
     private GradientDrawable box(int fill, int line) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(fill);
@@ -384,8 +396,9 @@ public final class MainActivity extends Activity implements InkView.Listener {
     private void showDot() {
         boolean message = banner.getVisibility() == View.VISIBLE || updateBar.getVisibility() == View.VISIBLE
                 || prefs.getString("error", null) != null || localError != null;
-        dot.setText((tool == ERASER ? "Eraser" : tool == LASSO ? "Lasso" : "\u25CF") + (message ? " !" : ""));
-        dot.setTextSize(tool < 0 ? 13 : 20);
+        dot.setText((tool < 0 ? "" : "\u25CF") + (message ? " !" : ""));
+        dot.setTextSize(20);
+        dot.setCompoundDrawablesWithIntrinsicBounds(tool == ERASER ? R.drawable.eraser : tool == LASSO ? R.drawable.lasso : 0, 0, 0, 0);
         dot.setTextColor(tool < 0 ? 0xff1c2530 : COLORS[tool]);
     }
 
@@ -412,7 +425,7 @@ public final class MainActivity extends Activity implements InkView.Listener {
     @Override public void selection() {
         boolean some = ink.hasSelection(), copied = !InkView.clipboard.isEmpty();
         for (int i = 0; i < 4; i++) lassoButtons[i].setVisibility((i < 3 ? some : copied) ? View.VISIBLE : View.GONE);
-        lassoBar.setVisibility(ink.lasso && (some || copied) ? View.VISIBLE : View.GONE);
+        lassoBar.setVisibility(ink.lasso && !ink.held() && (some || copied) ? View.VISIBLE : View.GONE);
     }
 
     private void step(boolean undo) {
@@ -436,15 +449,15 @@ public final class MainActivity extends Activity implements InkView.Listener {
             t.setTextColor(COLORS[i]);
             pens[i] = t;
         }
-        eraserButton = button(bar, "Eraser", "Eraser", new View.OnClickListener() { public void onClick(View v) { pen(ERASER); } });
-        lassoButton = button(bar, "Lasso", "Lasso", new View.OnClickListener() { public void onClick(View v) { pen(LASSO); } });
-        button(bar, "Undo", "Undo", new View.OnClickListener() { public void onClick(View v) { step(true); } });
-        button(bar, "Redo", "Redo", new View.OnClickListener() { public void onClick(View v) { step(false); } });
-        button(bar, "\u25C0", "Previous page", new View.OnClickListener() { public void onClick(View v) { if (at > 0) go(at - 1); } });
-        pageNo = button(bar, "", "Page number", null);
-        button(bar, "\u25B6", "Next page", new View.OnClickListener() { public void onClick(View v) { if (at < pages.size() - 1) go(at + 1); } });
-        button(bar, "+ Page", "New page", new View.OnClickListener() { public void onClick(View v) { addPage(); markDirty(); } });
-        button(bar, "More", "More", new View.OnClickListener() { public void onClick(View v) { more(); } });
+        View line = new View(this);
+        line.setBackgroundColor(0xffc4ccd6);
+        LinearLayout.LayoutParams thin = new LinearLayout.LayoutParams(dp(1), dp(24));
+        thin.leftMargin = thin.rightMargin = dp(8);
+        bar.addView(line, thin);
+        eraserButton = icon(bar, R.drawable.eraser, "Eraser", new View.OnClickListener() { public void onClick(View v) { pen(ERASER); } });
+        lassoButton = icon(bar, R.drawable.lasso, "Lasso", new View.OnClickListener() { public void onClick(View v) { pen(LASSO); } });
+        icon(bar, R.drawable.undo, "Undo", new View.OnClickListener() { public void onClick(View v) { step(true); } });
+        icon(bar, R.drawable.redo, "Redo", new View.OnClickListener() { public void onClick(View v) { step(false); } });
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.addView(bar);
@@ -455,8 +468,10 @@ public final class MainActivity extends Activity implements InkView.Listener {
         status = new TextView(this);
         status.setTextSize(12);
         status.setMaxWidth(dp(150));
-        status.setPadding(dp(8), 0, dp(12), 0);
+        status.setPadding(dp(8), 0, dp(8), 0);
         top.addView(status);
+        pageNo = button(top, "", "Pages", new View.OnClickListener() { public void onClick(View v) { pagesMenu(); } });
+        icon(top, R.drawable.settings, "Settings", new View.OnClickListener() { public void onClick(View v) { settings(); } });
         top.setBackgroundColor(0xf5f3f5f8);
         panel.addView(top);
 
@@ -513,34 +528,50 @@ public final class MainActivity extends Activity implements InkView.Listener {
         setContentView(root);
     }
 
-    private void more() {
-        String[] items = {"Write with a finger: " + (ink.fingerDraws ? "on, tap to turn off" : "off, tap to turn on"),
-                "Remove this page", "Send to Drive now", "Choose another Drive folder",
-                ink.plain ? "Paper: plain, tap for squares" : "Paper: squares, tap for plain",
-                "Look for an update (this is version " + Updater.installed(this) + ")"};
-        new AlertDialog.Builder(this).setItems(items, new DialogInterface.OnClickListener() {
-            public void onClick(DialogInterface d, int which) {
-                switch (which) {
-                    case 0:
-                        ink.fingerDraws = !ink.fingerDraws;
-                        prefs.edit().putBoolean("finger", ink.fingerDraws).apply();
-                        break;
-                    case 1: removePage(); break;
-                    case 2:
-                        ink.finish(false);
-                        saveLocal();
-                        prefs.edit().putBoolean("dirty", true).apply();
-                        sync();
-                        showState();
-                        break;
-                    case 3: connect(); break;
-                    case 5: lookForUpdate(true); break;
-                    default:
-                        ink.plain = !ink.plain;
-                        prefs.edit().putBoolean("plain", ink.plain).apply();
-                        ink.invalidate();
-                }
-            }
+    // ---- menus
+
+    /** A list to choose from. Every label is followed by what it does. */
+    private void menu(String title, Object... entries) {
+        final ArrayList<String> labels = new ArrayList<String>();
+        final ArrayList<Runnable> jobs = new ArrayList<Runnable>();
+        for (int i = 0; i < entries.length; i += 2) if (entries[i] != null) {
+            labels.add((String) entries[i]);
+            jobs.add((Runnable) entries[i + 1]);
+        }
+        new AlertDialog.Builder(this).setTitle(title).setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface d, int which) { jobs.get(which).run(); }
         }).show();
+    }
+
+    void newPage() { addPage(); markDirty(); }
+
+    private void pagesMenu() {
+        menu("Page " + (at + 1) + " of " + pages.size(),
+                at < pages.size() - 1 ? "Next page" : null, new Runnable() { public void run() { go(at + 1); } },
+                at > 0 ? "Previous page" : null, new Runnable() { public void run() { go(at - 1); } },
+                "New page", new Runnable() { public void run() { newPage(); } },
+                "Remove this page", new Runnable() { public void run() { removePage(); } });
+    }
+
+    private void settings() {
+        menu("Settings",
+                "Paper: " + (ink.plain ? "plain" : "squares"), new Runnable() { public void run() {
+                    ink.plain = !ink.plain;
+                    prefs.edit().putBoolean("plain", ink.plain).apply();
+                    ink.invalidate();
+                } },
+                "Write with a finger: " + (ink.fingerDraws ? "on" : "off"), new Runnable() { public void run() {
+                    ink.fingerDraws = !ink.fingerDraws;
+                    prefs.edit().putBoolean("finger", ink.fingerDraws).apply();
+                } },
+                "Send to Drive now (" + status.getText() + ")", new Runnable() { public void run() {
+                    ink.finish(false);
+                    saveLocal();
+                    prefs.edit().putBoolean("dirty", true).apply();
+                    sync();
+                    showState();
+                } },
+                "Choose another Drive folder", new Runnable() { public void run() { connect(); } },
+                "Look for an update (this is " + Updater.version(this) + ")", new Runnable() { public void run() { lookForUpdate(true); } });
     }
 }

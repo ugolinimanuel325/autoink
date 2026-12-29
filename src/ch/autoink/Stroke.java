@@ -23,13 +23,17 @@ final class Stroke {
         minY = Math.min(minY, y); maxY = Math.max(maxY, y);
     }
 
-    /** The same line in another place. */
-    Stroke moved(float dx, float dy) {
+    /** The same line in another place and size: every point p becomes k p + (dx, dy). */
+    Stroke moved(float k, float dx, float dy) {
         Stroke s = new Stroke(color);
         s.pts = java.util.Arrays.copyOf(pts, 3 * n);
         s.n = n;
-        for (int i = 0; i < n; i++) { s.pts[3 * i] += dx; s.pts[3 * i + 1] += dy; }
-        s.minX = minX + dx; s.maxX = maxX + dx; s.minY = minY + dy; s.maxY = maxY + dy;
+        for (int i = 0; i < n; i++) {
+            s.pts[3 * i] = k * pts[3 * i] + dx;
+            s.pts[3 * i + 1] = k * pts[3 * i + 1] + dy;
+            s.pts[3 * i + 2] = k * pts[3 * i + 2];
+        }
+        s.minX = k * minX + dx; s.maxX = k * maxX + dx; s.minY = k * minY + dy; s.maxY = k * maxY + dy;
         return s;
     }
 

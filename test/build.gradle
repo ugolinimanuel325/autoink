@@ -13,3 +13,11 @@ task fwCopy(type:Copy){ from configurations.fw; into 'fw' }
 test { maxParallelForks=1; dependsOn fwCopy; systemProperty 'robolectric.offline','true'; systemProperty 'robolectric.dependency.dir',file('fw').path
   systemProperty 'robolectric.graphicsMode','NATIVE'; maxHeapSize='3g'
   testLogging{ showStandardStreams=true; exceptionFormat='full'; events 'passed','failed' } }
+// The tests use the real resources and manifest of the built app (run ../build.sh first).
+task appConfig {
+  def f = file('build/generated/appConfig/com/android/tools/test_config.properties')
+  outputs.file f
+  doLast { f.parentFile.mkdirs(); f.text = "android_resource_apk=${file('../out/raw.apk')}\nandroid_merged_manifest=${file('../AndroidManifest.xml')}\nandroid_custom_package=ch.autoink\n" }
+}
+sourceSets.test.resources.srcDir 'build/generated/appConfig'
+processTestResources.dependsOn appConfig
