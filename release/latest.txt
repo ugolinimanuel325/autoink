@@ -1,0 +1,4 @@
+2
+1.1
+b8b908d25344d3d47f09568e3fcd2a92c24ed848042a650714b8fba19649ff87
+Smooth zooming and moving, endless pages, cleaner lines, update button

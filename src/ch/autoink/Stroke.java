@@ -1,0 +1,57 @@
+package ch.autoink;
+
+/** One pen line in page points (A4, 595 x 842). pts holds x, y, width per sample. Never changed once finished. */
+final class Stroke {
+    final int color;
+    float[] pts = new float[96];
+    int n; // samples
+    Object shape; // the finished outline, kept by the screen
+    float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+
+    Stroke(int color) { this.color = color; }
+
+    void add(float x, float y, float w) {
+        if (n > 0) {
+            float dx = x - pts[3 * n - 3], dy = y - pts[3 * n - 2];
+            if (dx * dx + dy * dy < 0.04f) return; // under 0.2 pt: noise
+            w = 0.6f * pts[3 * n - 1] + 0.4f * w;  // smooth the pressure
+        }
+        if (3 * n + 3 > pts.length) pts = java.util.Arrays.copyOf(pts, pts.length * 2);
+        pts[3 * n] = x; pts[3 * n + 1] = y; pts[3 * n + 2] = w;
+        n++;
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    }
+
+    /** True if the eraser moving from a to b passes within r of this line. */
+    boolean hit(float ax, float ay, float bx, float by, float r) {
+        if (Math.max(ax, bx) + r < minX || Math.min(ax, bx) - r > maxX
+                || Math.max(ay, by) + r < minY || Math.min(ay, by) - r > maxY) return false;
+        for (int i = 0; i < n; i++) {
+            float cx = pts[3 * i], cy = pts[3 * i + 1];
+            float px = i == 0 ? cx : pts[3 * i - 3], py = i == 0 ? cy : pts[3 * i - 2];
+            if (cross(ax, ay, bx, by, px, py, cx, cy)) return true;
+            float r2 = r * r;
+            if (d2(ax, ay, px, py, cx, cy) < r2 || d2(bx, by, px, py, cx, cy) < r2
+                    || d2(px, py, ax, ay, bx, by) < r2 || d2(cx, cy, ax, ay, bx, by) < r2) return true;
+        }
+        return false;
+    }
+
+    private static float side(float ax, float ay, float bx, float by, float x, float y) {
+        return (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+    }
+
+    private static boolean cross(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy) {
+        return side(ax, ay, bx, by, cx, cy) * side(ax, ay, bx, by, dx, dy) < 0
+                && side(cx, cy, dx, dy, ax, ay) * side(cx, cy, dx, dy, bx, by) < 0;
+    }
+
+    /** Squared distance from point p to segment a-b. */
+    private static float d2(float px, float py, float ax, float ay, float bx, float by) {
+        float vx = bx - ax, vy = by - ay, l = vx * vx + vy * vy;
+        float t = l == 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / l));
+        float dx = ax + t * vx - px, dy = ay + t * vy - py;
+        return dx * dx + dy * dy;
+    }
+}

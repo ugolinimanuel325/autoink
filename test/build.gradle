@@ -1,0 +1,15 @@
+plugins { id 'java' }
+repositories { maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' } }
+configurations { fw }
+dependencies {
+  compileOnly 'org.robolectric:android-all:14-robolectric-10818077'
+  testImplementation 'org.robolectric:android-all:14-robolectric-10818077'
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation('org.robolectric:robolectric:4.16') { exclude group:'androidx.test'; exclude group:'androidx.test.espresso' }
+  fw('org.robolectric:android-all-instrumented:14-robolectric-10818077-i7') { transitive=false }
+}
+sourceSets { main.java.srcDirs=['../src','../out/gen'] }
+task fwCopy(type:Copy){ from configurations.fw; into 'fw' }
+test { maxParallelForks=1; dependsOn fwCopy; systemProperty 'robolectric.offline','true'; systemProperty 'robolectric.dependency.dir',file('fw').path
+  systemProperty 'robolectric.graphicsMode','NATIVE'; maxHeapSize='3g'
+  testLogging{ showStandardStreams=true; exceptionFormat='full'; events 'passed','failed' } }

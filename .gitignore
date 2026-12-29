@@ -1,0 +1,8 @@
+out/
+AutoInk.apk
+*.jks
+password.txt
+test/build/
+test/.gradle/
+test/fw/
+test/cp/
