@@ -492,6 +492,88 @@ public class AppTest {
     @Test @Config(sdk = 34, qualifiers = "w1280dp-h800dp-land-xhdpi") public void lyingTablet() throws Exception { shapes("land"); }
     @Test @Config(sdk = 34, qualifiers = "w420dp-h800dp-port-xhdpi") public void halfTheScreen() throws Exception { shapes("half"); }
 
+    static org.json.JSONObject json(String s) throws Exception { return Reply.read(s.replace('`', '"')); }
+    Hand hand() throws Exception { return new Hand(a.getResources().openRawResource(R.raw.hand)); }
+
+    @Test public void claudeWritesFormulas() throws Exception {
+        start(); Hand h = hand(); float y = 40;
+        for (String t : new String[]{"The quick brown fox jumps over the lazy dog, 0123456789 (a+b) [c] {d} ? ! % & / = \"x\" ' ; : # @",
+                "Übung für Größe, schön: déjà vu à la façon ñ. 5 μm, 3 kΩ, 20 °C, x² + y³, a₁, −3 dB, ≤ ≥ ≠ ≈ → ⇒ ∞",
+                "Resonance: $\\omega_0 = \\frac{1}{\\sqrt{LC}}$, so $f_0 = \\frac{\\omega_0}{2\\pi} \\approx 5.03\\,\\mathrm{MHz}$ and $Q = \\frac{\\omega_0 L}{R}$",
+                "$X(j\\omega) = \\int_{-\\infty}^{\\infty} x(t)\\, e^{-j\\omega t}\\, dt$ and $x[n] = \\sum_{k=0}^{N-1} a_k e^{jk\\frac{2\\pi}{N}n}$",
+                "$\\Gamma = \\frac{Z_L - Z_0}{Z_L + Z_0}$, $\\lvert \\Gamma \\rvert \\le 1$, $\\left(\\frac{a}{b}\\right)^2 \\cdot \\sqrt[3]{\\frac{x^2}{y}} \\pm \\overline{AB} \\parallel \\vec{E}$, $\\hat{x}$, $\\dot{q}$, $f'(x)$",
+                "$\\alpha\\beta\\gamma\\delta\\varepsilon\\zeta\\eta\\theta\\kappa\\lambda\\mu\\nu\\xi\\pi\\rho\\sigma\\tau\\phi\\chi\\psi\\omega\\Gamma\\Delta\\Theta\\Lambda\\Sigma\\Phi\\Psi\\Omega$, $\\log_{10} 2$, $\\sin^2 x$, $\\text{if } x \\in A$, broken {formula $\\frac{1}{ $ and x_1 without signs"}) {
+            Hand.Box b = h.write(t, 530 / Reply.SIZE, Reply.ROW / Reply.SIZE);
+            ArrayList<Stroke> l = new ArrayList<>();
+            for (float[] p : b.lines) { Stroke k = new Stroke(Look.CLAUDE); for (int i = 0; i < p.length; i += 2) k.add(30 + Reply.SIZE * p[i], y - Reply.SIZE * b.top + Reply.SIZE * p[i + 1], 1.1f); l.add(k); }
+            a.ink.add(l); y += Reply.SIZE * (b.bottom - b.top) + 12;
+        }
+        pass(300); shot("hand");
+    }
+
+    @Test public void claudeWritesBesideAndNeverOver() throws Exception {
+        start(); drive(new File("/tmp/shots/answered.pdf")); pick(DRIVE);
+        a.pen(1); write(4, 160, 420, 90, 3); a.pen(0); for (int row = 0; row < 9; row++) write(40 + row, 160, 580 + 120 * row, 60, row == 2 ? 7 : 2 + row % 3);
+        pass(500); int own = count(); long edited = a.note.edited; List<Stroke> mine = new ArrayList<>(a.page.strokes);
+        float k = a.ink.getWidth() / Page.W, o = a.page.viewTop;
+        // rough boxes, as somebody reads them off a picture
+        String t = String.format(Locale.ROOT, "{`note`: %d, `marks`: [{`at`: [55, %f, 160, 22], `mark`: `wrong`, `say`: `The sign is wrong: $\\frac{Z_L - Z_0}{Z_L + Z_0}$`}, {`at`: [55, %f, 200, 24], `mark`: `right`}, "
+                + "{`at`: [57, %f, 260, 24], `mark`: `wrong`, `say`: `Forgot the factor $2\\pi$ here. Then $f_0 = \\frac{1}{2\\pi\\sqrt{LC}}$ and the unit is Hz, not rad/s.`}, {`at`: [57, %f, 70, 20], `mark`: `circle`, `say`: `Unit?`}, {`say`: `Next step: write down the mesh equation for the left loop, with the directions you drew.`}]}",
+                a.note.id, 535 / k + o, 660 / k + o, 775 / k + o, 1135 / k + o);
+        org.json.JSONObject j = json(t);
+        java.lang.reflect.Method m = MainActivity.class.getDeclaredMethod("answer", org.json.JSONObject.class); m.setAccessible(true); m.invoke(a, j);
+        assertEquals("its own time stays", edited + 1, a.note.edited); assertEquals(mine, a.page.strokes.subList(0, own)); assertTrue(count() > own + 50);
+        pass(4000); shot("answered");
+        // text keeps away from the person's ink
+        for (Stroke s : a.page.strokes.subList(own, count())) if (s.maxX - s.minX < 12 && s.maxY - s.minY < 12) for (Stroke q : mine)
+            for (int i = 0; i < s.n; i++) for (int n = 0; n < q.n; n++) assertTrue("over the writing", Math.hypot(s.pts[3 * i] - q.pts[3 * n], s.pts[3 * i + 1] - q.pts[3 * n + 1]) > 1);
+        // one touch of the eraser takes a whole remark, undo brings it back
+        int all = count(); int[] g = Stroke.together(a.page.strokes, own + 5); assertTrue(g[1] - g[0] > 10); Stroke one = a.page.strokes.get(g[0] + 3);
+        click("Eraser"); float ex = one.pts[0] * k, ey = (one.pts[1] - a.page.viewTop) * k; line(PEN, ex, ey, ex + 3, ey + 3); assertEquals(all - (g[1] - g[0]), count()); click("Undo"); assertEquals(all, count());
+        click("Undo"); assertEquals(own, count()); click("Redo"); assertEquals(all, count());
+        // the lasso takes a remark as one thing
+        g = Stroke.together(a.page.strokes, count() - 1); float l = 1e9f, r = 0, u = 1e9f, d = 0; for (Stroke s : a.page.strokes.subList(g[0], g[1])) { l = Math.min(l, s.minX); r = Math.max(r, s.maxX); u = Math.min(u, s.minY); d = Math.max(d, s.maxY); }
+        c.pause().stop().destroy(); settle(); start(); assertEquals(all, count()); assertTrue(a.page.strokes.get(count() - 1).claude());
+    }
+
+    @Test public void answersArriveFromTheScript() throws Exception {
+        final StringBuilder box = new StringBuilder(); final boolean[] closed = {true}; final List<String> asked = Collections.synchronizedList(new ArrayList<>());
+        com.sun.net.httpserver.HttpServer h = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        final String home = "http://127.0.0.1:" + h.getAddress().getPort();
+        h.createContext("/exec", x -> { asked.add(x.getRequestURI().getQuery()); x.getResponseHeaders().add("Location", home + (closed[0] ? "/accounts.google.com" : "/echo")); x.sendResponseHeaders(302, -1); x.close(); });
+        h.createContext("/accounts.google.com", x -> { byte[] b = "<html>https://accounts.google.com sign in".getBytes(); x.sendResponseHeaders(200, b.length); x.getResponseBody().write(b); x.close(); });
+        h.createContext("/echo", x -> { byte[] b = ("{\"autoink\":1,\"now\":" + System.currentTimeMillis() + ",\"answers\":[" + box + "]}").getBytes("UTF-8"); x.sendResponseHeaders(200, b.length); x.getResponseBody().write(b); x.close(); });
+        h.start(); Mailbox.only = home;
+        try {
+            start(); File sent = File.createTempFile("drive", "pdf"); drive(sent); pick(DRIVE); line(PEN, 200, 600, 900, 620); long first = a.note.id;
+            // the button of the script's page asks before anything happens
+            String g = "https://script.google.com/macros/s/AKfycbwAAAAAAAAAAAAAAAAAAAAAAAAAAA_-1/exec";
+            a.onNewIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("autoink://connect?to=" + Uri.encode("https://evil.example/" + g.substring(8))))); assertNull(a.prefs.getString("script", null));
+            a.onNewIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("autoink://connect?to=" + Uri.encode(g)))); choose(null, "Not now"); assertNull(a.prefs.getString("script", null));
+            ((ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("", "look " + g + " there"));
+            assertEquals("Not connected", choose("Settings", "Claude on the page")); choose(null, "Not now");
+            a.meet(home + "/exec"); online(); assertNull(a.prefs.getString("script", null)); shotWithSheet("closed"); closed[0] = false; choose(null, "Try again"); online(); assertEquals(home + "/exec", a.prefs.getString("script", null)); pass(4000); java.nio.file.Files.copy(sent.toPath(), new File("/tmp/shots/how.pdf").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            // on the open note, while the pen is down: it waits
+            long id = System.currentTimeMillis();
+            box.append("{\"id\":\"one\",\"time\":" + id + ",\"text\":" + org.json.JSONObject.quote("{\"marks\":[{\"at\":[70,180,270,20],\"mark\":\"wrong\",\"say\":\"Try $\\frac{a}{b}$\"}]}") + "}");
+            ev(0, PEN, 0, .5f, 200, 900); pass(9000); online(); assertEquals(1, count()); ev(2, PEN, 0, .5f, 600, 900); ev(1, PEN, 0, 0, 600, 900); pass(1500); int n = count(); assertTrue("" + n, n > 6); assertEquals(View.GONE, a.answerBar.getVisibility());
+            pass(9000); online(); assertEquals("only once", n, count());
+            // on a note that is closed, and out of sight
+            a.newNote(null); line(PEN, 200, 600, 900, 620);
+            box.append(",{\"id\":\"two\",\"time\":" + (id + 1) + ",\"text\":" + org.json.JSONObject.quote("{\"note\":" + first + ",\"marks\":[{\"at\":[70,2300],\"say\":\"Down here\"}]}") + "}");
+            pass(9000); online(); assertEquals(View.VISIBLE, a.answerBar.getVisibility()); assertEquals(1, count()); pass(300); shot("answer-elsewhere");
+            a.answerBar.performClick(); pass(1000); for (int i = 0; i < 40; i++) { a.ink.computeScroll(); a.ink.draw(new Canvas(Bitmap.createBitmap(a.ink.getWidth(), a.ink.getHeight(), Bitmap.Config.ARGB_8888))); pass(20); }
+            assertEquals(first, a.note.id); assertTrue(count() > n); assertTrue(a.ink.sees(2300, 2310)); assertEquals(View.GONE, a.answerBar.getVisibility()); shot("answer-there");
+            // closing and opening the app neither loses nor repeats anything
+            n = count(); c.pause().stop().destroy(); settle(); int before = asked.size(); online(); assertEquals("a closed app does not ask", before, asked.size()); start(); online(); assertEquals(n, count()); assertTrue(asked.size() > before);
+            assertEquals("Connected", choose("Settings", "Claude on the page")); choose(null, "Disconnect"); assertNull(a.prefs.getString("script", null));
+        } finally { h.stop(0); Mailbox.only = "https://script.google.com/"; }
+    }
+
+    @Test public void wrongBackslashesAreRepaired() throws Exception {
+        assertEquals("a \\frac{1}{2} \\omega \\nu\nnew \"x\" ü \\, \\text{t} \\to", Reply.read("{\"say\":\"a \\frac{1}{2} \\omega \\nu\\nnew \\\"x\\\" \\u00fc \\, \\\\text{t} \\to\"}").getString("say"));
+    }
+
     @Test public void leavingDuringADragKeepsTheInkAndBarsKeepTheZoom() throws Exception {
         start(); line(PEN, 300, 500, 500, 520); click("Lasso"); circle(400, 510, 200);
         ev(0, PEN, 0, .5f, 400, 510); ev(2, PEN, 0, .5f, 700, 900);

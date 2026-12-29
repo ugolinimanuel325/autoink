@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ch.autoink"
-    android:versionCode="6" android:versionName="2.1">
+    android:versionCode="7" android:versionName="2.2">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
-    <!-- Only for the update from GitHub. The notes go through the Drive app. -->
+    <!-- For the update from GitHub and for Claude's answers. The notes go through the Drive app. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application android:label="AutoInk" android:icon="@drawable/icon" android:theme="@style/App"
@@ -12,6 +12,12 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter> <!-- the button on the page of the Google script -->
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="autoink" android:host="connect" />
             </intent-filter>
         </activity>
         <receiver android:name=".Updater$Answer" android:exported="false" />

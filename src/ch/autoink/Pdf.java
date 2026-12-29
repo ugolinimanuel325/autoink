@@ -16,7 +16,23 @@ final class Pdf {
 
     interface Source { Page load(long id) throws Exception; }
 
-    private static final class Ink { long edited; final ArrayList<byte[]> sheets = new ArrayList<byte[]>(); int newest; }
+    private static final class Ink { long edited; final ArrayList<byte[]> sheets = new ArrayList<byte[]>(); final ArrayList<Integer> tops = new ArrayList<Integer>(); int newest; }
+
+    /** Stands at the end of the list of notes once the app can receive answers. Any Claude that reads the PDF then knows how. */
+    private static final String[] HOW = {"", "How Claude can write on these notes, when the person asks for it:", "",
+            "Create a file in the Drive folder \"Answers\", which lies beside this PDF. Type application/json, any name, not converted.",
+            "The app fetches it within seconds while it is open. Example:", "",
+            "{\"note\": 1798562403276, \"marks\": [", "   {\"at\": [60, 160, 200, 22], \"mark\": \"wrong\", \"say\": \"The sign: $\\\\frac{Z_L - Z_0}{Z_L + Z_0}$\"},",
+            "   {\"at\": [60, 210, 210, 20], \"mark\": \"right\"}, {\"say\": \"Next: the mesh equation.\"}]}", "",
+            "note: the id in the grey line of the sheet.",
+            "at: x, y, width, height of the writing that is meant, in the numbers of the rulers. The numbers on the left go on",
+            "   through all sheets of a note. A rough box is enough, it closes around the writing inside.",
+            "mark: \"wrong\" underlines, \"circle\" circles, \"right\" ticks. It can be left out.",
+            "say: short text. The app puts it in the nearest free place, never over the writing. Formulas in LaTeX between dollar",
+            "   signs, every backslash doubled as always in JSON. Without \"at\" it goes below the last line.",
+            "draw: for a sketch, a list of lines [[x, y, x, y, ...], ...].",
+            "Violet writing on the notes is from Claude, all other colours are from the person."};
+    volatile boolean answers;
 
     private final HashMap<Long, Ink> ready = new HashMap<Long, Ink>();
 
@@ -24,6 +40,7 @@ final class Pdf {
     byte[] make(List<Shelf.Note> notes, Source source) throws Exception {
         SimpleDateFormat time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
         ArrayList<byte[]> sheets = new ArrayList<byte[]>();
+        ArrayList<Integer> tops = new ArrayList<Integer>();
         ArrayList<String> heads = new ArrayList<String>(), list = new ArrayList<String>();
         HashSet<Long> used = new HashSet<Long>();
         int bytes = 0;
@@ -43,8 +60,9 @@ final class Pdf {
                     where = "sheet " + (sheets.size() + 1) + (count > 1 ? " to " + (sheets.size() + count) : "");
                     for (int i = 0; i < count; i++)
                         heads.add(n.title() + (count > 1 ? ", part " + (i + 1) + " of " + count : "") + ", created " + time.format(new Date(n.created())) + ", last change " + time.format(new Date(n.edited))
-                                + (!used.isEmpty() ? "" : count == 1 ? ", NEWEST NOTE" : i == ink.newest ? ", NEWEST NOTE, NEWEST PART" : ", NEWEST NOTE"));
+                                + (!used.isEmpty() ? "" : count == 1 ? ", NEWEST NOTE" : i == ink.newest ? ", NEWEST NOTE, NEWEST PART" : ", NEWEST NOTE") + ", id " + n.id);
                     sheets.addAll(ink.sheets);
+                    tops.addAll(ink.tops);
                     used.add(n.id);
                     bytes += size;
                 }
@@ -52,16 +70,42 @@ final class Pdf {
             list.add(n.title() + ", created " + time.format(new Date(n.created())) + ", last change " + time.format(new Date(n.edited)) + ", " + where);
         }
         ready.keySet().retainAll(used);
+        if (answers) {
+            while (list.size() % 55 + HOW.length > 55) list.add("");
+            list.addAll(Arrays.asList(HOW));
+        }
         for (int i = 0; i == 0 || i < list.size(); i += 55) {
             StringBuilder c = new StringBuilder("BT /F 10 Tf 0.1 g 14 TL 40 800 Td\n");
             for (String l : list.subList(i, Math.min(list.size(), i + 55))) text(c, l).append(" Tj T*\n");
             sheets.add(squeeze(c.append("ET\n")));
             heads.add("All notes, newest first");
+            tops.add(-1);
         }
-        return file(heads, sheets);
+        return file(heads, tops, sheets);
     }
 
-    private static byte[] file(List<String> heads, List<byte[]> sheets) throws IOException {
+    private static final int LEFT = 20, ABOVE = 24; // the edge outside the paper, for the note's name and the rulers
+
+    /** The numbers at the edge are places on the note, counted from its upper left corner through all its sheets. Claude uses them to answer on the page. */
+    private static StringBuilder ruler(StringBuilder c, int top) {
+        if (top >= 0) {
+            c.append("0.9 0.92 0.95 RG 0.3 w\n");
+            StringBuilder n = new StringBuilder("BT /F 6 Tf 0.45 g\n");
+            for (int x = 0; x < 595; x += 50) {
+                c.append(LEFT + x).append(" 0 m ").append(LEFT + x).append(" 842 l S\n");
+                n.append("1 0 0 1 ").append(LEFT + x - (x < 100 ? 2 : 5)).append(" 844 Tm (").append(x).append(") Tj\n");
+            }
+            for (int y = (top + 49) / 50 * 50; y < top + 842; y += 50) {
+                int at = 842 + top - y;
+                c.append(LEFT).append(' ').append(at).append(" m ").append(LEFT + 595).append(' ').append(at).append(" l S\n");
+                n.append("1 0 0 1 1 ").append(Math.min(836, at - 2)).append(" Tm (").append(y).append(") Tj\n");
+            }
+            c.append(n).append("ET\n");
+        }
+        return c.append("1 0 0 1 ").append(LEFT).append(" 0 cm\n");
+    }
+
+    private static byte[] file(List<String> heads, List<Integer> tops, List<byte[]> sheets) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ArrayList<Integer> at = new ArrayList<Integer>();
         put(out, "%PDF-1.4\n");
@@ -72,8 +116,8 @@ final class Pdf {
         obj(out, at, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>");
         for (int i = 0; i < sheets.size(); i++) {
             int me = 4 + 3 * i;
-            obj(out, at, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 856]/Resources<</Font<</F 3 0 R>>>>/Contents[" + (me + 1) + " 0 R " + (me + 2) + " 0 R]>>");
-            String head = text(new StringBuilder("BT /F 7 Tf 0.4 g 20 846 Td "), heads.get(i)).append(" Tj ET\n").toString();
+            obj(out, at, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 " + (LEFT + 595) + " " + (842 + ABOVE) + "]/Resources<</Font<</F 3 0 R>>>>/Contents[" + (me + 1) + " 0 R " + (me + 2) + " 0 R]>>");
+            String head = ruler(text(new StringBuilder("BT /F 7 Tf 0.4 g " + LEFT + " " + (842 + ABOVE - 9) + " Td "), heads.get(i)).append(" Tj ET\n"), tops.get(i)).toString();
             obj(out, at, "<</Length " + head.length() + ">>stream\n" + head + "\nendstream");
             at.add(out.size());
             put(out, at.size() + " 0 obj\n<</Length " + sheets.get(i).length + "/Filter/FlateDecode>>stream\n");
@@ -98,8 +142,10 @@ final class Pdf {
         for (Stroke s : p.strokes) { ink[Math.max(0, (int) (s.minY - 1))]++; ink[(int) (s.maxY + 1) + 1]--; }
         for (int i = 1; i <= rows; i++) ink[i] += ink[i - 1];
         Stroke last = p.strokes.get(p.strokes.size() - 1);
+        for (Stroke s : p.strokes) if (!s.claude()) last = s;
         for (float top = 0; ; ) {
             float bottom = top + Page.H, next = bottom - 40;
+            out.tops.add((int) top);
             if (bottom < end) for (int y = (int) bottom - 1; y > top + 400; y--) if (ink[y] == 0) { bottom = next = y; break; }
             if (last.minY >= top) out.newest = out.sheets.size();
             StringBuilder c = new StringBuilder("0 0 595 842 re W n\n1 J 1 j\n");

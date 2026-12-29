@@ -1,4 +1,4 @@
-6
-2.1
-63854a4d93e1027276c42655beaf28241cca436ab7fd3f7793b0b089ce547d38
-All tools stay in view while you write. Every note shows its date.
+7
+2.2
+e5ada63364490f4991cb7caaa36428984ab61b43c099f0231391249f43492da1
+Claude can write next to your handwriting, once you connect it in the settings.

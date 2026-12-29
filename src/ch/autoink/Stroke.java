@@ -1,5 +1,7 @@
 package ch.autoink;
 
+import java.util.List;
+
 /** One pen line in page points (A4, 595 x 842). pts holds x, y, width per sample. Never changed once finished. */
 final class Stroke {
     final int color;
@@ -42,6 +44,19 @@ final class Stroke {
 
     /** Highlighter: drawn under all writing. */
     boolean marker() { return color >>> 24 == 254; }
+
+    /** Written by Claude. */
+    boolean claude() { return color == Look.CLAUDE || color == Look.CLAUDE_TOO; }
+
+    /** Everything Claude wrote in one go with line i: from the first to behind the last. For the person's own ink only the line itself. */
+    static int[] together(List<Stroke> l, int i) {
+        int a = i, b = i + 1, c = l.get(i).color;
+        if (l.get(i).claude()) {
+            while (a > 0 && l.get(a - 1).color == c) a--;
+            while (b < l.size() && l.get(b).color == c) b++;
+        }
+        return new int[]{a, b};
+    }
 
     /** True if at least half of the line lies inside the closed loop. */
     boolean inside(Stroke loop) {

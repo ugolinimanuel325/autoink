@@ -10,9 +10,12 @@ A small handwriting app for Android tablets with a pen. It saves by itself and k
 - The paper has the whole screen and grows downwards without a limit. All tools stay in one short bar, one tap away.
 - The desk shows all notes with a picture of their writing, sorted into folders. Hold a folder to rename or remove it. Every note keeps the date it was made and the last change by itself.
 - One PDF holds all notes, the one changed last first. A long note is split into A4 sheets, and a grey line on every sheet names the note, the date it was made and its last change. The last sheet lists all notes.
-- The PDF is written through the system file picker and the Drive app, so there is no own sign-in. Internet access is used only to look for a new version in this repository.
+- Claude can write on the pages, in violet, next to the handwriting. See [answers](answers/README.md).
+- The PDF is written through the system file picker and the Drive app, so there is no own sign-in. Internet access is used only to look for a new version in this repository and, once connected, to ask your own Google script for answers.
 
 **What the app should look and feel like stands in [DESIGN.md](DESIGN.md). Read it before you change anything that can be seen or touched.**
+
+The letters of Claude's hand come from the Hershey fonts, made by Dr. A. V. Hershey at the U.S. National Bureau of Standards (`tools/hand.py`).
 
 ## Build
 

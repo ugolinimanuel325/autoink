@@ -15,6 +15,8 @@ What AutoInk should feel like, and the rules that keep it that way. Read this be
 7. **Plain words.** Short everyday words, the same word for the same thing everywhere: note, folder, desk, paper. A button says what it does. An error says what happened to the notes first, because that is the question people have.
 8. **What is written is never at risk.** What belongs to a note is kept by itself, also the date it was made and the last change. Ink is on the tablet a quarter of a second after the pen lifts. Undo works for everything on the paper. Only deleting a note asks first.
 
+9. **Claude is a guest on the paper.** It writes with a pen of its own: single violet lines, never a picture, a box or a bubble. It writes only when asked, only in free places, and never changes or covers what the person wrote. What it wrote is ink like all other: it can be moved, copied and undone, and one touch of the eraser takes a whole remark.
+
 ## Look
 
 All values live in `Look.java`. No colour, size of type or shape is written anywhere else.
@@ -29,6 +31,7 @@ All values live in `Look.java`. No colour, size of type or shape is written anyw
 | Blue | `#2447B5` | the one accent: a selection, the invitation to connect Drive |
 | Marker | `#FFE14D` | what is chosen, and a waiting update |
 | Warning | `#B3261E` | only when something is wrong |
+| Violet | `#7B3FB5` | only Claude: its ink and the message that it wrote something |
 
 - **The marker is the signature.** Whatever is chosen (a pen, a folder, the main answer to a question) looks as if somebody had gone over it with a yellow highlighter: a slightly uneven stroke, never a neat box. Nothing else may use that shape.
 - **Two typefaces.** Serif bold for names, the words the person gave: notes, folders as titles, headings. Sans for everything the app says. Sizes: 34 for the desk, 22 for a sheet, 16 for names and rows, 13 to 15 for second lines.
@@ -43,7 +46,8 @@ All values live in `Look.java`. No colour, size of type or shape is written anyw
 - **Bar** (`MainActivity`): left the way to the desk with the name and the date of the note, in the middle the tools, right the settings. In a narrow window the tools get a row of their own.
 - **Desk** (`Library`): notes are sheets with a real picture of their writing, the newest first, with name, folder, date and last change. A new note is always the first, empty place. Folders are one level deep.
 - **Sheet** (`Sheet`): every menu and every question. A title, then rows with a label and, if needed, a second line that says how it is now. No other kind of dialog.
-- **PDF** (`Pdf`): Claude and other readers are users as well. Real lines instead of pictures, the newest note first, and on every sheet one grey line that says which note it is, when it was made and when it was changed.
+- **Claude's hand** (`Hand`, `Reply`): letters and formulas as pen lines, capitals 9 points high, standing on the squares. A remark goes to the nearest free place; if that is far away, the same small number stands at both ends.
+- **PDF** (`Pdf`): Claude and other readers are users as well. Real lines instead of pictures, the newest note first, and on every sheet one grey line that says which note it is, when it was made and when it was changed. The rulers at the edge are there so that Claude can say where something is.
 
 ## Before a change goes out
 

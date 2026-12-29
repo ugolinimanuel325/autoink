@@ -18,6 +18,7 @@ import java.util.concurrent.*;
 public final class MainActivity extends Activity implements InkView.Listener, Library.Host {
     static final int PICK = 1;
     static final long QUIET = 3000, LONGEST = 20000, RETRY = 30000;
+    static final long ASK = 8000, ASK_LATER = 60000, ACTIVE = 15 * 60000;
     static final int HIGHLIGHTER = 4, ERASER = -1, LASSO = -2; // 0 to 3 are the pens
 
     final Handler ui = new Handler(Looper.getMainLooper());
@@ -25,7 +26,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
     static final ExecutorService disk = Executors.newSingleThreadExecutor();
     /** Drive can be slow, so it has its own thread. */
     static final ExecutorService drive = Executors.newSingleThreadExecutor();
-    static final ExecutorService net = Executors.newSingleThreadExecutor();
+    static final ExecutorService net = Executors.newSingleThreadExecutor(), mail = Executors.newSingleThreadExecutor();
     private static final Pdf pdf = new Pdf(); // used on the Drive thread only
 
     Store store;
@@ -38,7 +39,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
     Updater.Release update;
 
     LinearLayout panel, lassoBar, messages;
-    TextView noteName, noteDate, banner, updateBar, trouble;
+    TextView noteName, noteDate, banner, updateBar, trouble, answerBar;
     final View[] tools = new View[7]; // pens, highlighter, eraser, lasso
     final TextView[] lassoButtons = new TextView[4]; // cut, copy, delete, paste
     private LinearLayout stack, wide, narrow, nameBox, toolBox;
@@ -49,8 +50,14 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
     private long waitingSince;
     private boolean inkDirty;
     private String localError;
+    private Hand hand;
+    private long active;      // the last time the person did something
+    private boolean asking;
+    private long answeredNote; // where the message about an answer leads
+    private float answeredAt;
 
     private final Runnable saveTask = new Runnable() { public void run() { saveLocal(); } };
+    private final Runnable askTask = new Runnable() { public void run() { ask(); } };
     private final Runnable syncTask = new Runnable() { public void run() { sync(); } };
 
     @Override protected void onCreate(Bundle b) {
@@ -76,6 +83,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         else showDesk(true);
         showState();
         if (prefs.getBoolean("dirty", false)) syncSoon();
+        if ((getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) onNewIntent(getIntent());
     }
 
     // ---- notes
@@ -98,6 +106,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
             prefs.edit().putLong("open", n.id).apply();
             ink.show(page);
         }
+        if (n.id == answeredNote) { answerBar.setVisibility(View.GONE); showBadge(); }
         showName();
         showDesk(false);
         slips(true);
@@ -180,6 +189,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
     // ---- saving on the tablet
 
     @Override public void penDown() {
+        active = SystemClock.uptimeMillis();
         if (localError == null) slips(false);
         ui.removeCallbacks(syncTask);
         if (waitingSince > 0) scheduleSync();
@@ -259,6 +269,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
             public void run() {
                 Exception error = null;
                 try {
+                    pdf.answers = prefs.getString("script", null) != null;
                     byte[] data = pdf.make(list, new Pdf.Source() { public Page load(final long id) throws Exception {
                         if (open != null && open.id == id) return open;
                         return disk.submit(new Callable<Page>() { public Page call() throws IOException { return store.load(id); } }).get();
@@ -335,6 +346,156 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         if (localError != null) slips(true);
     }
 
+    // ---- Claude's answers
+
+    /** The page of the Google script has a button that leads here. */
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (ink == null || i == null || i.getData() == null || !"autoink".equals(i.getData().getScheme())) return;
+        setIntent(new Intent()); // once is enough
+        String to = Mailbox.address(i.getData().getQueryParameter("to"));
+        if (to == null) say("This address does not belong to a Google script.");
+        else if (!to.equals(prefs.getString("script", null))) offer(to);
+        else say("Claude can already write on your pages.");
+    }
+
+    private void offer(final String to) {
+        new Sheet(this, "Let Claude write on your pages?")
+                .say("Its answers come through the script in your own Google account. They have their own colour, and you can move or erase them like everything else.")
+                .row("Connect", null, true, new Runnable() { public void run() { meet(to); } })
+                .row("Not now", null, new Runnable() { public void run() { } }).show();
+    }
+
+    /** Tries the script once before it is kept. */
+    void meet(final String to) {
+        say("Asking the script");
+        mail.execute(new Runnable() { public void run() {
+            Mailbox.Post p = null;
+            String problem = null;
+            try { p = Mailbox.ask(to, System.currentTimeMillis()); } catch (Exception e) { problem = String.valueOf(e.getMessage()); }
+            final Mailbox.Post post = p;
+            final String error = problem;
+            ui.post(new Runnable() { public void run() {
+                if (isDestroyed()) return;
+                if (error != null) {
+                    new Sheet(MainActivity.this, "That did not work").say("The answer was: " + error + ".")
+                            .row("Try again", null, true, new Runnable() { public void run() { meet(to); } })
+                            .row("Close", null, new Runnable() { public void run() { } }).show();
+                    return;
+                }
+                prefs.edit().putString("script", to).putLong("since", post.now).putString("had", "").remove("mail").apply();
+                say("Connected. Claude can now write on your pages.");
+                markDirty(); // the PDF now says how
+                askSoon();
+            } });
+        } });
+    }
+
+    private void askSoon() {
+        active = SystemClock.uptimeMillis();
+        ui.removeCallbacks(askTask);
+        ui.post(askTask);
+    }
+
+    /** Often while somebody is working, rarely otherwise, never while the app is closed. */
+    private void ask() {
+        ui.removeCallbacks(askTask);
+        final String to = prefs.getString("script", null);
+        if (to == null || asking) return;
+        asking = true;
+        final long since = prefs.getLong("since", 0);
+        mail.execute(new Runnable() { public void run() {
+            Mailbox.Post p = null;
+            String problem = null;
+            try { p = Mailbox.ask(to, since - 600000); } // some minutes twice: Drive may show an older file later
+            catch (Exception e) { problem = String.valueOf(e.getMessage()); }
+            final Mailbox.Post post = p;
+            final String error = problem;
+            ui.post(new Runnable() { public void run() {
+                asking = false;
+                if (isDestroyed()) return;
+                if (error == null) prefs.edit().remove("mail").apply(); else prefs.edit().putString("mail", error).apply();
+                if (post != null) for (Mailbox.Letter l : post.letters) receive(l);
+                if (started && to.equals(prefs.getString("script", null)))
+                    ui.postDelayed(askTask, error == null && SystemClock.uptimeMillis() - active < ACTIVE ? ASK : ASK_LATER);
+            } });
+        } });
+    }
+
+    private boolean started;
+
+    private void receive(final Mailbox.Letter l) {
+        String had = prefs.getString("had", "");
+        if (had.contains(l.id)) return;
+        if (ink.busy()) { ui.postDelayed(new Runnable() { public void run() { if (!isDestroyed()) receive(l); } }, 700); return; }
+        prefs.edit().putString("had", (l.id + " " + had).substring(0, Math.min(3000, l.id.length() + 1 + had.length())))
+                .putLong("since", Math.max(prefs.getLong("since", 0), l.time)).apply();
+        try { answer(Reply.read(l.text)); }
+        catch (Exception e) { say("Claude's answer could not be read: " + e.getMessage()); }
+    }
+
+    private void answer(org.json.JSONObject j) throws Exception {
+        if (hand == null) hand = new Hand(getResources().openRawResource(R.raw.hand));
+        shelf.sort();
+        final Shelf.Note n = Reply.note(j) != 0 ? shelf.find(Reply.note(j)) : shelf.notes.isEmpty() ? null : shelf.notes.get(0);
+        if (n == null) { say("Claude answered on a note that is no longer here."); return; }
+        ArrayList<Stroke> more;
+        if (n == note) {
+            more = Reply.write(hand, j, page.strokes);
+            if (more.isEmpty()) return;
+            ink.add(more);
+        } else {
+            final Page p = disk.submit(new Callable<Page>() { public Page call() throws IOException { return store.load(n.id); } }).get();
+            more = Reply.write(hand, j, p.strokes);
+            if (more.isEmpty()) return;
+            p.strokes.addAll(more);
+            n.edited++;
+            p.edited = n.edited;
+            write(new Callable<Void>() { public Void call() throws IOException { store.savePage(p); return null; } });
+            shelfChanged();
+        }
+        float top = 1e9f, bottom = 0;
+        for (Stroke s : more) { top = Math.min(top, s.minY); bottom = Math.max(bottom, s.maxY); }
+        if (n == note && ink.sees(top, bottom)) return; // it can be seen, nothing to say
+        answeredNote = n.id;
+        answeredAt = top;
+        answerBar.setText(n == note ? "Claude wrote on another part of this note. Tap to go there." : "Claude wrote on \"" + n.name + "\". Tap to open it.");
+        answerBar.setVisibility(View.VISIBLE);
+        slips(true);
+        showBadge();
+    }
+
+    void goToAnswer() {
+        answerBar.setVisibility(View.GONE);
+        showBadge();
+        Shelf.Note n = shelf.find(answeredNote);
+        if (n == null) return;
+        if (n != note) openNote(n);
+        ink.look(answeredAt);
+    }
+
+    private void mailSettings() {
+        final String to = prefs.getString("script", null);
+        if (to != null) {
+            new Sheet(this, "Claude on the page").say("Ask Claude in the chat to look at your page. What it writes appears here by itself while the app is open.")
+                    .row("Look for answers now", mailState(), new Runnable() { public void run() { askSoon(); } })
+                    .row("Disconnect", "What Claude wrote stays", new Runnable() { public void run() { prefs.edit().remove("script").apply(); } }).show();
+            return;
+        }
+        String copied = null;
+        try { copied = String.valueOf(((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).getPrimaryClip().getItemAt(0).coerceToText(this)); }
+        catch (Exception e) { /* nothing copied */ }
+        if (Mailbox.address(copied) != null) offer(Mailbox.address(copied));
+        else new Sheet(this, "Claude on the page").say("Claude can write next to your handwriting. It needs a small script in your Google account, once. Claude gives it to you in the chat. Copy the address of the script, then tap here again.")
+                .row("Close", null, new Runnable() { public void run() { } }).show();
+    }
+
+    private String mailState() {
+        if (prefs.getString("script", null) == null) return "Not connected";
+        String e = prefs.getString("mail", null);
+        return e == null ? "Connected" : "The last try failed: " + e;
+    }
+
     // ---- updates
 
     /** Quietly once per start and at most every hour, or with an answer in any case when asked for. */
@@ -394,6 +555,8 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
 
     /** Leaving the app sends at once. */
     @Override protected void onStop() {
+        started = false;
+        ui.removeCallbacks(askTask);
         if (ink != null) {
             ink.finish(false);
             saveLocal();
@@ -406,6 +569,8 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         super.onStart();
         if (ink == null) return;
         if (prefs.getBoolean("dirty", false)) syncSoon();
+        started = true;
+        askSoon();
         lookForUpdate(false);
     }
 
@@ -434,7 +599,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
     void slips(boolean yes) { if (!onDesk()) Look.show(messages, yes); }
 
     private void showBadge() {
-        boolean message = banner.getVisibility() == View.VISIBLE || updateBar.getVisibility() == View.VISIBLE || trouble.getVisibility() == View.VISIBLE;
+        boolean message = banner.getVisibility() == View.VISIBLE || updateBar.getVisibility() == View.VISIBLE || trouble.getVisibility() == View.VISIBLE || answerBar.getVisibility() == View.VISIBLE;
         badge.setVisibility(message ? View.VISIBLE : View.GONE);
     }
 
@@ -480,6 +645,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
                     showState();
                 } })
                 .row("Change the Drive folder", "Makes a new AutoInk.pdf where you choose", new Runnable() { public void run() { connect(); } })
+                .row("Claude on the page", mailState(), new Runnable() { public void run() { mailSettings(); } })
                 .row("Look for an update", "This is version " + Updater.version(this), new Runnable() { public void run() { lookForUpdate(true); } })
                 .show();
     }
@@ -579,6 +745,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         banner = slip(Look.BLUE, Look.PAPER, new View.OnClickListener() { public void onClick(View v) { connect(); } });
         updateBar = slip(Look.MARK, Look.INK, new View.OnClickListener() { public void onClick(View v) { installUpdate(); } });
         trouble = slip(Look.WARN, Look.PAPER, null);
+        answerBar = slip(Look.VIOLET, Look.PAPER, new View.OnClickListener() { public void onClick(View v) { goToAnswer(); } });
 
         lassoBar = Look.floating(Look.row(this), 16);
         lassoBar.setPadding(dp(8), 0, dp(8), 0);

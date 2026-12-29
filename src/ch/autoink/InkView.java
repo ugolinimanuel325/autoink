@@ -82,7 +82,13 @@ final class InkView extends View {
         } else if (loop != null) {
             ArrayList<Stroke> caught = new ArrayList<Stroke>();
             boolean tap = loop.n < 3 || Math.max(loop.maxX - loop.minX, loop.maxY - loop.minY) * scale < 30;
-            if (!cancelled && !tap) for (Stroke s : page.strokes) if (s.inside(loop)) caught.add(s);
+            if (!cancelled && !tap) for (int i = 0; i < page.strokes.size(); ) {
+                int[] g = Stroke.together(page.strokes, i);
+                int in = 0;
+                for (int k = g[0]; k < g[1]; k++) if (page.strokes.get(k).inside(loop)) in++;
+                if (2 * in >= g[1] - g[0]) caught.addAll(page.strokes.subList(g[0], g[1]));
+                i = g[1];
+            }
             select(caught);
         } else if (dragging) {
             float k = zoom, x = moveX, y = moveY;
@@ -96,9 +102,33 @@ final class InkView extends View {
         invalidate();
     }
 
+    /** Claude wrote something. One step for undo, and the time of the person's last change stays. */
+    void add(ArrayList<Stroke> more) {
+        long edited = page.edited;
+        ArrayList<Stroke> next = new ArrayList<Stroke>(page.strokes);
+        next.addAll(more);
+        page.change(next);
+        page.edited = edited + 1;
+        page.grow();
+        tiles.update(next);
+        listener.changed();
+        invalidate();
+    }
+
+    /** True if this part of the page is on the screen. */
+    boolean sees(float top, float bottom) { return ty + bottom * scale > 0 && ty + top * scale < getHeight(); }
+
+    /** Glides to this height of the page. */
+    void look(float y) {
+        float to = Math.max(Math.min(0, getHeight() - page.height * scale), Math.min(gap(), getHeight() / 4f - y * scale));
+        glide.forceFinished(true);
+        glide.startScroll(Math.round(tx), Math.round(ty), 0, Math.round(to - ty), 400);
+        postInvalidateOnAnimation();
+    }
+
     // ---- the lasso
 
-    private boolean busy() { return drawing || erasing || dragging || loop != null; }
+    boolean busy() { return drawing || erasing || dragging || loop != null; }
 
     boolean held() { return dragging; }
 
@@ -404,7 +434,13 @@ final class InkView extends View {
         } else if (erasing) {
             ArrayList<Stroke> from = erased != null ? erased : page.strokes, keep = new ArrayList<Stroke>(from.size());
             float r = Math.max(3, 12 / scale);
-            for (Stroke s : from) if (!s.hit(lastX, lastY, x, y, r)) keep.add(s);
+            for (int i = 0; i < from.size(); ) {
+                int[] g = Stroke.together(from, i);
+                boolean hit = false;
+                for (int k = g[0]; k < g[1] && !hit; k++) hit = from.get(k).hit(lastX, lastY, x, y, r);
+                if (!hit) keep.addAll(from.subList(g[0], g[1]));
+                i = g[1];
+            }
             if (keep.size() != from.size()) { erased = keep; tiles.update(keep); }
             lastX = x; lastY = y;
         } else if (dragging) hold(sx, sy);
