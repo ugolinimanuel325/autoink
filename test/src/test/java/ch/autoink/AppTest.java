@@ -262,6 +262,18 @@ public class AppTest {
             c.pause().stop().destroy(); latest[0] = "0\n0\nx"; start(); a.lookForUpdate(true); online(); assertEquals(View.GONE, a.updateBar.getVisibility());
         } finally { h.stop(0); }
     }
+    /** Asks the real repository. Runs only with AUTOINK_LIVE=1, because it needs the internet. */
+    @Test public void theRealRepositoryAnswers() throws Exception {
+        org.junit.Assume.assumeTrue("1".equals(System.getenv("AUTOINK_LIVE")));
+        Updater.home = HOME; start(); a.lookForUpdate(true);
+        for (int i = 0; i < 20 && a.update == null; i++) online();
+        System.out.println("live: " + a.updateBar.getText());
+        shadowOf(a.getPackageManager()).setCanRequestPackageInstalls(true); a.updateBar.performClick(); for (int i = 0; i < 5; i++) online();
+        System.out.println("live after tap: " + a.updateBar.getText());
+        assertEquals(1, a.getPackageManager().getPackageInstaller().getMySessions().size());
+    }
+    static final String HOME = Updater.home;
+
     void online() throws Exception { for (int i = 0; i < 60; i++) { Thread.sleep(10); shadowOf(Looper.getMainLooper()).idle(); } }
 
     @Test public void look() throws Exception {
