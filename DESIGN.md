@@ -7,7 +7,7 @@ What AutoInk should feel like, and the rules that keep it that way. Read this be
 ## Principles
 
 1. **The paper is the app.** It fills the whole screen. Everything else floats on it and is small. Nothing ever pushes the paper aside or makes it jump. A page starts just below the bar, so the bar never covers the first line.
-2. **The pen is ink, the finger is a hand.** The pen writes, marks, erases and circles. Fingers hold the paper and the things on it: they move, zoom and drag. A resting hand does nothing.
+2. **The pen is ink, the finger is a hand.** The pen writes, marks, erases and circles. Fingers hold the paper and the things on it: they move, zoom and drag. A resting hand does nothing, but a finger that means it works at once, also right after the pen.
 3. **Nothing to save, nothing to wait for.** No save button, no spinner, no page that loads. While something is being made ready, show the last good picture of it. Never show a gap.
 4. **One place for each thing.** The bar holds what is needed within a line of writing. The desk holds the notes. Settings hold what is needed once a month. When something new comes, first ask what it can replace. The bar stays short: one row on a tablet, no second level.
 5. **Every tool is always one tap away.** The bar never hides, folds or changes while somebody writes or while a tool is in use. The tool in the hand is marked, the others stay where they are, so the hand learns the places.

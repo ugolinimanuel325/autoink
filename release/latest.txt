@@ -1,4 +1,4 @@
-7
-2.2
-e5ada63364490f4991cb7caaa36428984ab61b43c099f0231391249f43492da1
-Claude can write next to your handwriting, once you connect it in the settings.
+8
+2.2.1
+748cbb20d771f37686f70d622f66fa85a33ad63d756837e78bdf85a0a39c655c
+The first finger touch right after the pen now works. Claude can write next to your handwriting, once you connect it in the settings.

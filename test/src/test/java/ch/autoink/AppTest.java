@@ -176,6 +176,25 @@ public class AppTest {
         return q;
     }
 
+    /** A slow drag: 20 steps of 25 ms. */
+    void slow(float x0, float y0, float x1, float y1) { ev(0, FINGER, 0, 1, x0, y0); for (int i = 1; i <= 20; i++) { pass(25); ev(2, FINGER, 0, 1, x0 + (x1 - x0) * i / 20, y0 + (y1 - y0) * i / 20); } }
+
+    @Test public void theFirstFingerAfterThePenCounts() {
+        start(); line(PEN, 200, 600, 900, 620); float top = a.page.viewTop;
+        pass(60); slow(800, 1800, 800, 1000); ev(1, FINGER, 0, 0, 800, 1000); pass(50); float moved = a.page.viewTop; assertTrue("the first drag scrolls " + moved, moved > top + 100); pass(3000);
+        // the hand: it lies there right after the pen, trembles a little, and the pen comes back again and again
+        line(PEN, 200, 900, 900, 920); top = a.page.viewTop; pass(60); slow(1200, 1500, 1210, 1508); pass(1500); ev(2, FINGER, 0, 1, 1205, 1512); assertEquals(top, a.page.viewTop, .001f);
+        for (int i = 0; i < 6; i++) { hover(); pass(120); ev(2, FINGER, 0, 1, 1200 + 40 * i, 1500 + 40 * i); } assertEquals("the hand moves on along the line", top, a.page.viewTop, .001f);
+        ev(1, FINGER, 0, 0, 1400, 1700); assertEquals(2, count());
+        // two fingers right after the pen zoom at once
+        line(PEN, 200, 900, 900, 920); pass(60); ev(0, FINGER, 0, 1, 700, 900); ev(5 | 1 << 8, FINGER, 0, 1, 700, 900, 900, 1100);
+        for (int i = 1; i <= 20; i++) { pass(25); ev(2, FINGER, 0, 1, 700 - 20 * i, 900 - 20 * i, 900 + 20 * i, 1100 + 20 * i); }
+        ev(6 | 1 << 8, FINGER, 0, 1, 300, 500, 1300, 1500); ev(1, FINGER, 0, 1, 300, 500); pass(1000);
+        ev(0, PEN, 0, .5f, 400, 800); ev(2, PEN, 0, .5f, 800, 800); ev(1, PEN, 0, 0, 800, 800); Stroke l = a.page.strokes.get(count() - 1); assertTrue("zoomed in " + (l.maxX - l.minX), l.maxX - l.minX < 400 * Page.W / a.ink.getWidth() * .7f);
+        // and one finger takes a selection
+        click("Lasso"); circle(600, 800, 300); assertTrue(a.ink.hasSelection()); float x = a.page.strokes.get(count() - 1).minX; pass(170); slow(600, 800, 800, 1000); ev(1, FINGER, 0, 0, 800, 1000); assertTrue(a.ink.hasSelection()); assertNotEquals(x, a.page.strokes.get(count() - 1).minX, 5);
+    }
+
     @Test public void movingNeverShowsAGapOnALongPage() throws Exception {
         start(); Page q = longPage(10); a.page = q; q.viewTop = 0; a.ink.show(q);
         Bitmap bm = Bitmap.createBitmap(a.ink.getWidth(), a.ink.getHeight(), Bitmap.Config.ARGB_8888);

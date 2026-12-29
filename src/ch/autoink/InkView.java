@@ -39,7 +39,9 @@ final class InkView extends View {
     private float lastX, lastY, fx, fy, fd;
     private int fingers;
     private long penSeen = -10000;           // last time the pen touched or hovered
-    private boolean palm;                    // this touch is the hand that holds the pen
+    private boolean palm;                    // this touch may be the hand that holds the pen
+    private long accepted;                   // since when this touch counts as a finger
+    private final float[] restX = new float[32], restY = new float[32]; // where each touch lay when the pen was last near
     private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG), grid = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     InkView(Context c) {
@@ -380,15 +382,21 @@ final class InkView extends View {
             if (byFinger) {
                 if (a == MotionEvent.ACTION_MOVE && penNear) { finish(true); palm = true; } // it was the hand of the pen
                 else if (a == MotionEvent.ACTION_MOVE) { hold(e.getX(), e.getY()); return true; }
-                else if (a == MotionEvent.ACTION_POINTER_DOWN) { finish(false); penSeen = -10000; } // a second finger: from here on it is a zoom
+                else if (a == MotionEvent.ACTION_POINTER_DOWN) { finish(false); penSeen = -10000; accepted = e.getEventTime(); } // a second finger: from here on it is a zoom
                 else { finish(a == MotionEvent.ACTION_CANCEL); return true; }
             }
-            // While the pen is near the screen, a touch is the resting hand. It stays ignored until it lifts.
-            if (a == MotionEvent.ACTION_DOWN) palm = false;
-            if (e.getEventTime() - penSeen < 700 && !(busy() && fingerDraws)) palm = true;
+            // A touch right after the pen, or one during which the pen comes, may be the resting hand.
+            // It counts as a finger only once it moves on purpose while the pen is away.
+            long now = e.getEventTime();
+            if (a == MotionEvent.ACTION_DOWN) { palm = now - penSeen < 700; accepted = now; }
+            else if (penSeen > accepted && !(busy() && fingerDraws)) palm = true;
             if (palm) {
                 if (gesture) { gesture = false; invalidate(); }
-                return true;
+                if (!onPurpose(e, a)) return true;
+                palm = false; accepted = now;
+                glide.forceFinished(true);
+                on = e.getPointerCount() == 1 ? touched(restX[e.getPointerId(0)], restY[e.getPointerId(0)]) : 0;
+                if (on > 0) { finish(false); take(e, on == 2, true); return true; }
             }
         }
         if (!pen && tool != MotionEvent.TOOL_TYPE_MOUSE && !(fingerDraws && e.getPointerCount() == 1 && !gesture)) {
@@ -424,6 +432,19 @@ final class InkView extends View {
         }
         invalidate();
         return true;
+    }
+
+    /** A resting hand lies still or is broad. A finger that travels while the pen has been away for a moment means it. */
+    private boolean onPurpose(MotionEvent e, int a) {
+        boolean near = a != MotionEvent.ACTION_MOVE || e.getEventTime() - penSeen < 200, moved = false;
+        float dp = getResources().getDisplayMetrics().density;
+        for (int i = 0; i < e.getPointerCount(); i++) {
+            int id = e.getPointerId(i);
+            if (id >= restX.length || fingerDraws || e.getTouchMajor(i) > 90 * dp) return false;
+            if (near) { restX[id] = e.getX(i); restY[id] = e.getY(i); }
+            else if (Math.hypot(e.getX(i) - restX[id], e.getY(i) - restY[id]) > 10 * dp) moved = true;
+        }
+        return moved;
     }
 
     private void sample(float sx, float sy, float pressure, boolean pen) {
