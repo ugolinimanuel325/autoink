@@ -6,3 +6,4 @@ test/build/
 test/.gradle/
 test/fw/
 test/cp/
+*.idsig

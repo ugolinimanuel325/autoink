@@ -61,14 +61,18 @@ final class Tiles {
         ArrayList<Stroke> old = strokes;
         strokes = next;
         int n = old.size();
-        if (next.size() == n + 1 && (n == 0 || next.get(n - 1) == old.get(n - 1))) { // one new line: draw it in at once
-            Stroke s = next.get(n);
-            for (Tile t : all.values()) if (touches(s, t)) {
-                if (t.ready) {
+        boolean added = next.size() >= n;
+        for (int i = 0; added && i < n; i++) added = next.get(i) == old.get(i);
+        if (added) { // only new lines at the end: draw them in at once
+            for (Tile t : all.values()) {
+                boolean hit = false;
+                for (Stroke s : next.subList(n, next.size())) if (touches(s, t)) {
+                    hit = true;
+                    if (!t.ready) break;
                     if (t.bmp == null) t.bmp = Bitmap.createBitmap(PX, PX, Bitmap.Config.ARGB_8888);
                     paint(t.bmp, t.level, t.i, t.j, s);
                 }
-                if (t.running || t.done < t.need) t.need++;
+                if (hit && (t.running || t.done < t.need)) t.need++;
             }
             return;
         }

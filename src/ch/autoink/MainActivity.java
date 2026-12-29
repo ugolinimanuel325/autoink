@@ -31,7 +31,11 @@ public final class MainActivity extends Activity implements InkView.Listener {
     InkView ink;
     TextView status, banner, updateBar, pageNo;
     Updater.Release update;
-    View eraserButton;
+    View eraserButton, lassoButton;
+    LinearLayout lassoBar, panel; // the panel holds all tools and messages and hides while the pen writes
+    TextView dot;                  // stands for the panel while it is hidden
+    private int tool;
+    final TextView[] lassoButtons = new TextView[4]; // cut, copy, delete, paste
     final View[] pens = new View[COLORS.length];
     private long waitingSince;
     private boolean pageDirty;
@@ -106,7 +110,9 @@ public final class MainActivity extends Activity implements InkView.Listener {
 
     // ---- saving on the tablet
 
-    @Override public void penDown() { ui.removeCallbacks(syncTask); if (waitingSince > 0) scheduleSync(); }
+    @Override public void penDown() {
+        if (localError == null) open(false);
+        ui.removeCallbacks(syncTask); if (waitingSince > 0) scheduleSync(); }
 
     @Override public void changed() {
         pageDirty = true;
@@ -258,7 +264,7 @@ public final class MainActivity extends Activity implements InkView.Listener {
         });
     }
 
-    private void showUpdate(String text) { updateBar.setText(text); updateBar.setVisibility(View.VISIBLE); }
+    private void showUpdate(String text) { updateBar.setText(text); updateBar.setVisibility(View.VISIBLE); showDot(); }
 
     void installUpdate() {
         if (update == null) return;
@@ -300,6 +306,8 @@ public final class MainActivity extends Activity implements InkView.Listener {
         else s = "Given to Drive " + when;
         status.setText(s);
         status.setTextColor(localError != null || error != null ? 0xffb00020 : 0xff4a5560);
+        showDot();
+        if (localError != null) open(true);
     }
 
     /** Leaving the app sends at once. */
@@ -335,7 +343,7 @@ public final class MainActivity extends Activity implements InkView.Listener {
         t.setTextColor(0xff1c2530);
         t.setGravity(Gravity.CENTER);
         t.setMinWidth(dp(48));
-        t.setPadding(dp(10), 0, dp(10), 0);
+        t.setPadding(dp(7), 0, dp(7), 0);
         t.setOnClickListener(l);
         bar.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)));
         return t;
@@ -349,11 +357,62 @@ public final class MainActivity extends Activity implements InkView.Listener {
         return g;
     }
 
-    private void pen(int which) { // -1 is the eraser
-        ink.eraser = which < 0;
+    static final int ERASER = -1, LASSO = -2;
+
+    private void pen(int which) {
+        ink.finish(false);
+        ink.unselect();
+        ink.eraser = which == ERASER;
+        ink.lasso = which == LASSO;
         if (which >= 0) ink.color = COLORS[which];
         for (int i = 0; i < pens.length; i++) pens[i].setBackground(box(i == which ? 0xffdce6f5 : 0, i == which ? 0xff4a78c0 : 0));
-        eraserButton.setBackground(box(which < 0 ? 0xffdce6f5 : 0, which < 0 ? 0xff4a78c0 : 0));
+        tool = which;
+        mark(eraserButton, which == ERASER);
+        mark(lassoButton, which == LASSO);
+        selection();
+        showDot();
+    }
+
+    // ---- full screen
+
+    void open(boolean yes) {
+        panel.setVisibility(yes ? View.VISIBLE : View.GONE);
+        dot.setVisibility(yes ? View.GONE : View.VISIBLE);
+    }
+
+    /** Shows the present tool, and "!" when the panel has something to say. */
+    private void showDot() {
+        boolean message = banner.getVisibility() == View.VISIBLE || updateBar.getVisibility() == View.VISIBLE
+                || prefs.getString("error", null) != null || localError != null;
+        dot.setText((tool == ERASER ? "Eraser" : tool == LASSO ? "Lasso" : "\u25CF") + (message ? " !" : ""));
+        dot.setTextSize(tool < 0 ? 13 : 20);
+        dot.setTextColor(tool < 0 ? 0xff1c2530 : COLORS[tool]);
+    }
+
+    @Override public void onWindowFocusChanged(boolean has) {
+        super.onWindowFocusChanged(has);
+        if (has) fullScreen();
+    }
+
+    /** No status bar and no navigation bar. A swipe from the edge brings them back for a moment. */
+    private void fullScreen() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        if (Build.VERSION.SDK_INT >= 28) try { // use the strip next to a camera notch as well
+            WindowManager.LayoutParams p = getWindow().getAttributes();
+            java.lang.reflect.Field f = WindowManager.LayoutParams.class.getField("layoutInDisplayCutoutMode");
+            if (f.getInt(p) != 1) { f.setInt(p, 1); getWindow().setAttributes(p); }
+        } catch (Exception ignored) { }
+    }
+
+    private void mark(View v, boolean on) { v.setBackground(box(on ? 0xffdce6f5 : 0, on ? 0xff4a78c0 : 0)); }
+
+    /** The small bar over the page offers only what is possible now. */
+    @Override public void selection() {
+        boolean some = ink.hasSelection(), copied = !InkView.clipboard.isEmpty();
+        for (int i = 0; i < 4; i++) lassoButtons[i].setVisibility((i < 3 ? some : copied) ? View.VISIBLE : View.GONE);
+        lassoBar.setVisibility(ink.lasso && (some || copied) ? View.VISIBLE : View.GONE);
     }
 
     private void step(boolean undo) {
@@ -363,10 +422,9 @@ public final class MainActivity extends Activity implements InkView.Listener {
     }
 
     private void buildViews() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xfff3f5f8);
-        root.setFitsSystemWindows(true);
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setClickable(true); // nothing goes through to the paper
 
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -378,7 +436,8 @@ public final class MainActivity extends Activity implements InkView.Listener {
             t.setTextColor(COLORS[i]);
             pens[i] = t;
         }
-        eraserButton = button(bar, "Eraser", "Eraser", new View.OnClickListener() { public void onClick(View v) { pen(-1); } });
+        eraserButton = button(bar, "Eraser", "Eraser", new View.OnClickListener() { public void onClick(View v) { pen(ERASER); } });
+        lassoButton = button(bar, "Lasso", "Lasso", new View.OnClickListener() { public void onClick(View v) { pen(LASSO); } });
         button(bar, "Undo", "Undo", new View.OnClickListener() { public void onClick(View v) { step(true); } });
         button(bar, "Redo", "Redo", new View.OnClickListener() { public void onClick(View v) { step(false); } });
         button(bar, "\u25C0", "Previous page", new View.OnClickListener() { public void onClick(View v) { if (at > 0) go(at - 1); } });
@@ -398,7 +457,8 @@ public final class MainActivity extends Activity implements InkView.Listener {
         status.setMaxWidth(dp(150));
         status.setPadding(dp(8), 0, dp(12), 0);
         top.addView(status);
-        root.addView(top);
+        top.setBackgroundColor(0xf5f3f5f8);
+        panel.addView(top);
 
         banner = new TextView(this);
         banner.setTextSize(16);
@@ -406,7 +466,7 @@ public final class MainActivity extends Activity implements InkView.Listener {
         banner.setBackgroundColor(0xff2a5db0);
         banner.setPadding(dp(16), dp(12), dp(16), dp(12));
         banner.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { connect(); } });
-        root.addView(banner);
+        panel.addView(banner);
 
         updateBar = new TextView(this);
         updateBar.setTextSize(16);
@@ -415,11 +475,41 @@ public final class MainActivity extends Activity implements InkView.Listener {
         updateBar.setPadding(dp(16), dp(12), dp(16), dp(12));
         updateBar.setVisibility(View.GONE);
         updateBar.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { installUpdate(); } });
-        root.addView(updateBar);
+        panel.addView(updateBar);
 
         ink = new InkView(this);
         ink.listener = this;
-        root.addView(ink, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        lassoBar = new LinearLayout(this);
+        lassoBar.setBackground(box(0xffffffff, 0xff4a78c0));
+        lassoBar.setPadding(dp(6), 0, dp(6), 0);
+        lassoButtons[0] = button(lassoBar, "Cut", "Cut", new View.OnClickListener() { public void onClick(View v) { ink.copy(); ink.delete(); } });
+        lassoButtons[1] = button(lassoBar, "Copy", "Copy", new View.OnClickListener() { public void onClick(View v) { ink.copy(); toast("Copied. Paste puts it into the middle of the screen, on any page."); } });
+        lassoButtons[2] = button(lassoBar, "Delete", "Delete", new View.OnClickListener() { public void onClick(View v) { ink.delete(); } });
+        lassoButtons[3] = button(lassoBar, "Paste", "Paste", new View.OnClickListener() { public void onClick(View v) { ink.paste(); } });
+        lassoBar.setVisibility(View.GONE);
+        dot = new TextView(this);
+        dot.setContentDescription("Show the tools");
+        dot.setGravity(Gravity.CENTER);
+        dot.setMinWidth(dp(44));
+        dot.setPadding(dp(8), 0, dp(8), 0);
+        dot.setBackground(box(0xd8ffffff, 0x604a78c0));
+        dot.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(true); } });
+
+        // Everything floats over the paper, so the paper has the whole screen and never jumps.
+        LinearLayout stack = new LinearLayout(this);
+        stack.setOrientation(LinearLayout.VERTICAL);
+        stack.addView(panel);
+        LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        under.gravity = Gravity.CENTER_HORIZONTAL;
+        under.topMargin = dp(8);
+        stack.addView(lassoBar, under);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(ink);
+        root.addView(stack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44), Gravity.TOP | Gravity.RIGHT);
+        corner.topMargin = corner.rightMargin = dp(8);
+        root.addView(dot, corner);
+        open(true);
         setContentView(root);
     }
 

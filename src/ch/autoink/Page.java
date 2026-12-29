@@ -6,7 +6,8 @@ final class Page {
     static final float W = 595, H = 842; // one A4 sheet; a page grows downwards past H without a limit
     final long id;
     long edited;
-    float height = H, viewTop = -1; // how far it reaches now, and where it was last looked at
+    static final float NEW = -1e6f;
+    float height = H, viewTop = NEW; // how far it reaches now, and where it was last looked at
     ArrayList<Stroke> strokes = new ArrayList<Stroke>();
     // Undo keeps whole stroke lists; the strokes themselves are shared, so this is cheap.
     final ArrayList<ArrayList<Stroke>> undo = new ArrayList<ArrayList<Stroke>>(), redo = new ArrayList<ArrayList<Stroke>>();

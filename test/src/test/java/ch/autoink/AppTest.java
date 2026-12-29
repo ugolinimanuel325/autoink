@@ -262,6 +262,66 @@ public class AppTest {
             c.pause().stop().destroy(); latest[0] = "0\n0\nx"; start(); a.lookForUpdate(true); online(); assertEquals(View.GONE, a.updateBar.getVisibility());
         } finally { h.stop(0); }
     }
+    void circle(float x, float y, float r) {
+        ev(0, PEN, 0, .5f, x + r, y);
+        for (int i = 1; i <= 40; i++) ev(2, PEN, 0, .5f, x + r * (float) Math.cos(i * .155), y + r * (float) Math.sin(i * .155));
+        ev(1, PEN, 0, 0, x + r, y);
+    }
+
+    @Test public void lassoMovesCopiesAndDeletes() throws Exception {
+        start(); InkView.clipboard = new ArrayList<>();
+        line(PEN, 300, 500, 500, 520); line(PEN, 300, 560, 500, 580); line(PEN, 1000, 1500, 1200, 1500);
+        click("Lasso"); assertEquals(View.GONE, a.lassoBar.getVisibility());
+        circle(400, 540, 200);
+        assertTrue(a.ink.hasSelection()); assertEquals("the loop is no ink", 3, count()); assertEquals(View.VISIBLE, a.lassoBar.getVisibility());
+        shot("lasso");
+        Stroke before = a.pages.get(0).strokes.get(0), far = a.pages.get(0).strokes.get(2);
+        // drag by 300, 400 pixels
+        ev(0, PEN, 0, .5f, 400, 540); ev(2, PEN, 0, .5f, 600, 800); shot("lasso-drag"); ev(2, PEN, 0, .5f, 700, 940); ev(1, PEN, 0, 0, 700, 940);
+        float k = a.ink.getWidth() / Page.W;
+        List<Stroke> now = a.pages.get(0).strokes;
+        assertEquals(3, now.size()); assertSame(far, now.get(0));
+        assertEquals(before.minX + 300 / k, now.get(1).minX, .1f); assertEquals(before.minY + 400 / k, now.get(1).minY, .1f);
+        assertEquals("the original is untouched", 300 / k, before.pts[0], .5f);
+        click("Undo"); assertSame(before, a.pages.get(0).strokes.get(0)); assertFalse(a.ink.hasSelection());
+        click("Redo"); assertEquals(3, count());
+        // copy, then paste on another page
+        circle(700, 940, 200); assertTrue(a.ink.hasSelection()); click("Copy"); click("Paste"); assertEquals(5, count());
+        click("New page"); assertFalse(a.ink.hasSelection()); assertEquals(View.VISIBLE, a.lassoBar.getVisibility());
+        click("Paste"); assertEquals(2, count()); assertTrue(a.ink.hasSelection());
+        ev(0, PEN, 0, .5f, a.ink.getWidth() / 2f, a.ink.getHeight() / 2f); ev(2, PEN, 0, .5f, 5000, a.ink.getHeight() / 2f); ev(1, PEN, 0, 0, 5000, 0);
+        assertTrue("stays on the paper", a.pages.get(1).strokes.get(0).maxX <= Page.W + .1f);
+        click("Cut"); assertEquals(0, count()); click("Paste"); assertEquals(2, count()); click("Delete"); assertEquals(0, count()); click("Undo"); assertEquals(2, count());
+        // a tap outside lets go, the side button still erases, a pen ends the lasso
+        click("Previous page"); circle(1100, 1500, 200); assertTrue(a.ink.hasSelection()); ev(0, PEN, 0, .5f, 100, 100); ev(1, PEN, 0, 0, 100, 100); assertFalse(a.ink.hasSelection()); assertEquals(5, count());
+        ev(211, PEN, 0, .5f, 1100, 1400); ev(213, PEN, 0, .5f, 1100, 1600); ev(212, PEN, 0, 0, 1100, 1600); assertEquals(4, count());
+        a.pens[0].performClick(); assertEquals(View.GONE, a.lassoBar.getVisibility()); line(PEN, 100, 100, 300, 100); assertEquals(5, count());
+        c.pause().stop().destroy(); settle(); start(); assertEquals(5, count());
+    }
+
+    @Test public void toolsHideWhileWriting() throws Exception {
+        start(); a.onWindowFocusChanged(true);
+        int f = a.getWindow().getDecorView().getSystemUiVisibility();
+        assertTrue((f & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0 && (f & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0 && (f & View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY) != 0);
+        pass(100); int h = a.ink.getHeight(); assertEquals(View.VISIBLE, a.panel.getVisibility()); assertTrue(a.dot.getText().toString().endsWith("!"));
+        File pdf = File.createTempFile("drive", "pdf"); drive(pdf); pick(DRIVE);
+        line(PEN, 100, 600, 900, 700); assertEquals(1, count());
+        assertEquals(View.GONE, a.panel.getVisibility()); assertEquals(View.VISIBLE, a.dot.getVisibility()); assertFalse(a.dot.getText().toString().endsWith("!"));
+        pass(100); assertEquals(h, a.ink.getHeight()); shot("full");
+        assertTrue("paper reaches the bottom", a.pages.get(0).height * a.ink.getWidth() / Page.W > h);
+        a.dot.performClick(); assertEquals(View.VISIBLE, a.panel.getVisibility()); click("Lasso"); pass(100); shot("full-open");
+        circle(500, 650, 500); assertTrue(a.ink.hasSelection()); assertEquals("Lasso", a.dot.getText().toString()); assertEquals(View.GONE, a.panel.getVisibility()); pass(100); shot("full-lasso");
+    }
+
+    @Test public void leavingDuringADragKeepsTheInkAndBarsKeepTheZoom() throws Exception {
+        start(); line(PEN, 300, 500, 500, 520); click("Lasso"); circle(400, 510, 200);
+        ev(0, PEN, 0, .5f, 400, 510); ev(2, PEN, 0, .5f, 700, 900);
+        c.pause().stop().destroy(); settle(); start(); assertEquals(1, count()); assertTrue(a.pages.get(0).strokes.get(0).minY > 300);
+        pass(1000); ev(0, FINGER, 0, 1, 700, 700); ev(5 | 1 << 8, FINGER, 0, 1, 700, 700, 900, 900); ev(2, FINGER, 0, 1, 500, 500, 1100, 1100); ev(6 | 1 << 8, FINGER, 0, 1, 500, 500, 1100, 1100); ev(1, FINGER, 0, 1, 500, 500); pass(1000);
+        float top = a.pages.get(0).viewTop; int h = a.ink.getHeight(); assertTrue(top > 10);
+        a.ink.layout(0, 0, a.ink.getWidth(), h - 200); assertEquals(top, a.pages.get(0).viewTop, .01f);
+    }
+
     /** Asks the real repository. Runs only with AUTOINK_LIVE=1, because it needs the internet. */
     @Test public void theRealRepositoryAnswers() throws Exception {
         org.junit.Assume.assumeTrue("1".equals(System.getenv("AUTOINK_LIVE")));

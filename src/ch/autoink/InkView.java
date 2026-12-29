@@ -6,15 +6,15 @@ import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.widget.OverScroller;
-import java.util.ArrayList;
+import java.util.*;
 
 /** The paper. The pen writes, fingers move and zoom. */
 final class InkView extends View {
-    interface Listener { void changed(); void penDown(); }
+    interface Listener { void changed(); void penDown(); void selection(); }
 
     Listener listener;
     int color = 0xff111111;
-    boolean eraser, fingerDraws, plain;
+    boolean eraser, lasso, fingerDraws, plain;
 
     private Page page = new Page(0);
     private float scale, tx, ty;             // page points to screen pixels
@@ -24,6 +24,14 @@ final class InkView extends View {
     private VelocityTracker speed;
     private Stroke live;
     private ArrayList<Stroke> erased;        // strokes left while the eraser is down
+    /** The lasso: the loop being drawn, the lines it caught, and how far they are being dragged. */
+    private Stroke loop;
+    private ArrayList<Stroke> selected = new ArrayList<Stroke>();
+    private final RectF box = new RectF();
+    private boolean dragging;
+    private float dragX, dragY, moveX, moveY;
+    static ArrayList<Stroke> clipboard = new ArrayList<Stroke>();
+    private final Paint dash = new Paint(Paint.ANTI_ALIAS_FLAG);
     private boolean drawing, erasing, gesture;
     private float lastX, lastY, fx, fy, fd;
     private int fingers;
@@ -36,14 +44,17 @@ final class InkView extends View {
         glide = new OverScroller(c);
         ink.setStyle(Paint.Style.FILL);
         grid.setColor(0xffe9eef4);
+        dash.setColor(0xff2a5db0);
+        dash.setStyle(Paint.Style.STROKE);
     }
 
     void show(Page p) {
         finish(false);
+        select(new ArrayList<Stroke>());
         glide.forceFinished(true);
         page = p;
         page.grow();
-        if (page.viewTop < 0) { // first look: go to the newest line
+        if (page.viewTop == Page.NEW) { // first look: go to the newest line
             Stroke last = page.strokes.isEmpty() ? null : page.strokes.get(page.strokes.size() - 1);
             page.viewTop = last == null || last.maxY < Page.H * 0.8f ? 0 : last.minY - 250;
         }
@@ -51,7 +62,7 @@ final class InkView extends View {
     }
 
     /** After undo and redo. */
-    void refresh() { page.grow(); tiles.update(page.strokes); invalidate(); }
+    void refresh() { select(new ArrayList<Stroke>()); page.grow(); tiles.update(page.strokes); invalidate(); }
 
     /** Ends a line that is still being written, so that nothing is lost when the app goes away. */
     void finish(boolean cancelled) {
@@ -65,29 +76,136 @@ final class InkView extends View {
         } else if (erasing && erased != null) {
             page.change(erased);
             listener.changed();
+        } else if (loop != null) {
+            ArrayList<Stroke> caught = new ArrayList<Stroke>();
+            boolean tap = loop.n < 3 || Math.max(loop.maxX - loop.minX, loop.maxY - loop.minY) * scale < 30;
+            if (!cancelled && !tap) for (Stroke s : page.strokes) if (s.inside(loop)) caught.add(s);
+            select(caught);
+        } else if (dragging) {
+            if (cancelled || (moveX == 0 && moveY == 0)) tiles.update(page.strokes);
+            else replaceSelected(moved(selected, moveX, moveY));
         }
-        drawing = erasing = false;
-        live = null; erased = null;
+        drawing = erasing = dragging = false;
+        live = null; erased = null; loop = null;
         invalidate();
+    }
+
+    // ---- the lasso
+
+    private boolean busy() { return drawing || erasing || dragging || loop != null; }
+
+    boolean hasSelection() { return !selected.isEmpty(); }
+
+    private void select(ArrayList<Stroke> s) {
+        if (s.isEmpty() && selected.isEmpty()) return;
+        selected = s;
+        moveX = moveY = 0;
+        measure(s, box);
+        listener.selection();
+        invalidate();
+    }
+
+    void unselect() { select(new ArrayList<Stroke>()); }
+
+    private static void measure(ArrayList<Stroke> s, RectF r) {
+        r.set(1e9f, 1e9f, -1e9f, -1e9f);
+        for (Stroke k : s) r.set(Math.min(r.left, k.minX), Math.min(r.top, k.minY), Math.max(r.right, k.maxX), Math.max(r.bottom, k.maxY));
+    }
+
+    private static ArrayList<Stroke> moved(ArrayList<Stroke> from, float dx, float dy) {
+        ArrayList<Stroke> to = new ArrayList<Stroke>(from.size());
+        for (Stroke s : from) to.add(s.moved(dx, dy));
+        return to;
+    }
+
+    private ArrayList<Stroke> withoutSelected() {
+        Set<Stroke> gone = Collections.newSetFromMap(new IdentityHashMap<Stroke, Boolean>());
+        gone.addAll(selected);
+        ArrayList<Stroke> rest = new ArrayList<Stroke>(page.strokes.size());
+        for (Stroke s : page.strokes) if (!gone.contains(s)) rest.add(s);
+        return rest;
+    }
+
+    /** One step for undo: the selected lines go, the given ones come and are selected. */
+    private void replaceSelected(ArrayList<Stroke> with) {
+        ArrayList<Stroke> next = withoutSelected();
+        next.addAll(with);
+        page.change(next);
+        page.grow();
+        tiles.update(next);
+        select(with);
+        listener.changed();
+    }
+
+    void copy() { if (hasSelection()) { clipboard = selected; listener.selection(); } }
+
+    void delete() { finish(false); if (hasSelection()) replaceSelected(new ArrayList<Stroke>()); }
+
+    /** Puts the copied lines into the middle of what is visible, selected, so that they can be dragged on. */
+    void paste() {
+        finish(false);
+        if (clipboard.isEmpty()) return;
+        RectF r = new RectF();
+        measure(clipboard, r);
+        float x = (getWidth() / 2f - tx) / scale - r.centerX(), y = (getHeight() / 2f - ty) / scale - r.centerY();
+        selected = new ArrayList<Stroke>(); // what was selected stays where it is
+        replaceSelected(moved(clipboard, keepX(r, x), Math.max(-r.top, y)));
+    }
+
+    /** Limits a move sideways so that everything stays on the paper. */
+    private static float keepX(RectF r, float dx) { return Math.max(-r.left, Math.min(Page.W - r.right, dx)); }
+
+    private void drawLasso(Canvas c) {
+        dash.setStrokeWidth(4);
+        dash.setPathEffect(new DashPathEffect(new float[]{16, 12}, 0));
+        if (loop != null && loop.n > 1) {
+            Path p = new Path();
+            for (int i = 0; i < loop.n; i++) {
+                float x = tx + loop.pts[3 * i] * scale, y = ty + loop.pts[3 * i + 1] * scale;
+                if (i == 0) p.moveTo(x, y); else p.lineTo(x, y);
+            }
+            c.drawPath(p, dash);
+        }
+        if (selected.isEmpty()) return;
+        if (dragging) {
+            c.save();
+            c.translate(tx, ty); c.scale(scale, scale); c.translate(moveX, moveY);
+            for (Stroke s : selected) { ink.setColor(s.color); c.drawPath(Tiles.shape(s), ink); }
+            c.restore();
+        }
+        float l = tx + (box.left + moveX) * scale - 16, t = ty + (box.top + moveY) * scale - 16;
+        float r = tx + (box.right + moveX) * scale + 16, b = ty + (box.bottom + moveY) * scale + 16;
+        ink.setColor(0x182a5db0);
+        c.drawRoundRect(l, t, r, b, 12, 12, ink);
+        c.drawRoundRect(l, t, r, b, 12, 12, dash);
     }
 
     private void fit() {
         if (getWidth() == 0) return;
         scale = base = getWidth() / Page.W;
+        page.height = Math.max(page.height, 1.5f * getHeight() / base); // paper to the edge of the screen and beyond
         tx = 0; ty = -page.viewTop * scale;
         tiles.reset(page.strokes, base);
         clamp();
         invalidate();
     }
 
-    @Override protected void onSizeChanged(int w, int h, int ow, int oh) { finish(false); fit(); }
+    @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+        finish(false);
+        if (w != ow || base == 0) { fit(); return; }
+        clamp(); // a bar came or went: the page stays where it is
+        invalidate();
+    }
+
+    private float gap() { return 64 * getResources().getDisplayMetrics().density; }
 
     private void clamp() {
         float min = Math.min(base, getHeight() / Page.H);
         scale = Math.max(min, Math.min(scale, 8 * base));
         float w = Page.W * scale, h = page.height * scale;
         tx = w <= getWidth() ? (getWidth() - w) / 2 : Math.max(getWidth() - w, Math.min(0, tx));
-        ty = h <= getHeight() ? 0 : Math.max(getHeight() - h, Math.min(0, ty));
+        // The page may be pulled down a little, so that nothing on it stays under the floating buttons.
+        ty = Math.max(Math.min(0, getHeight() - h), Math.min(gap(), ty));
         page.viewTop = -ty / scale;
     }
 
@@ -109,9 +227,10 @@ final class InkView extends View {
             c.drawPath(Tiles.path(live), ink);
             c.restore();
         }
+        drawLasso(c);
         float h = page.height * scale;
         if ((gesture || gliding) && h > getHeight() * 1.05f) { // where we are on a long page
-            float v = getHeight(), bar = Math.max(60, v * v / h), top = -ty / (h - v) * (v - bar);
+            float v = getHeight(), bar = Math.max(60, v * v / h), top = Math.max(0, -ty) / (h - v) * (v - bar);
             ink.setColor(0x60405060);
             c.drawRoundRect(getWidth() - 12, top, getWidth() - 4, top + bar, 4, 4, ink);
         }
@@ -147,7 +266,7 @@ final class InkView extends View {
         else {
             // While the pen is near the screen, a touch is the resting hand. It stays ignored until it lifts.
             if (a == MotionEvent.ACTION_DOWN) palm = false;
-            if (e.getEventTime() - penSeen < 700 && !(drawing && fingerDraws)) palm = true;
+            if (e.getEventTime() - penSeen < 700 && !(busy() && fingerDraws)) palm = true;
             if (palm) {
                 if (gesture) { gesture = false; invalidate(); }
                 return true;
@@ -164,9 +283,18 @@ final class InkView extends View {
             listener.penDown();
             requestUnbufferedDispatch(e);
             erasing = eraser || button || tool == MotionEvent.TOOL_TYPE_ERASER;
-            drawing = !erasing;
-            if (drawing) live = new Stroke(color);
             lastX = (e.getX() - tx) / scale; lastY = (e.getY() - ty) / scale;
+            float edge = 24 / scale;
+            if (erasing) unselect();
+            else if (!lasso) { drawing = true; live = new Stroke(color); }
+            else if (hasSelection() && lastX > box.left - edge && lastX < box.right + edge && lastY > box.top - edge && lastY < box.bottom + edge) {
+                dragging = true;
+                dragX = lastX; dragY = lastY;
+                tiles.update(withoutSelected()); // they are drawn under the pen meanwhile
+            } else {
+                unselect();
+                loop = new Stroke(color);
+            }
             sample(e.getX(), e.getY(), e.getPressure(), pen);
         } else if (a == MotionEvent.ACTION_MOVE || a == MotionEvent.ACTION_UP) {
             for (int i = 0; i < e.getHistorySize(); i++)
@@ -192,11 +320,14 @@ final class InkView extends View {
             for (Stroke s : from) if (!s.hit(lastX, lastY, x, y, r)) keep.add(s);
             if (keep.size() != from.size()) { erased = keep; tiles.update(keep); }
             lastX = x; lastY = y;
-        }
+        } else if (dragging) {
+            moveX = keepX(box, x - dragX);
+            moveY = Math.max(-box.top, Math.min(page.height - box.bottom, y - dragY));
+        } else if (loop != null) loop.add(x, y, 1);
     }
 
     private void fingers(MotionEvent e, int a) {
-        if (drawing || erasing) {
+        if (busy()) {
             if (e.getPointerCount() < 2) return;
             finish(true); // second finger while a finger was drawing: it is a zoom
         }
@@ -210,7 +341,7 @@ final class InkView extends View {
                 float vx = speed.getXVelocity(), vy = speed.getYVelocity();
                 if (Math.hypot(vx, vy) > 150) glide.fling(Math.round(tx), Math.round(ty), Math.round(vx), Math.round(vy),
                         Math.min(Math.round(tx), Math.round(getWidth() - Page.W * scale)), Math.max(0, Math.round(tx)),
-                        Math.min(Math.round(ty), Math.round(getHeight() - page.height * scale)), 0);
+                        Math.min(Math.round(ty), Math.round(getHeight() - page.height * scale)), Math.round(gap()));
             }
             gesture = false; fingers = 0;
             invalidate();

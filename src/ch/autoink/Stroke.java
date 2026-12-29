@@ -23,6 +23,33 @@ final class Stroke {
         minY = Math.min(minY, y); maxY = Math.max(maxY, y);
     }
 
+    /** The same line in another place. */
+    Stroke moved(float dx, float dy) {
+        Stroke s = new Stroke(color);
+        s.pts = java.util.Arrays.copyOf(pts, 3 * n);
+        s.n = n;
+        for (int i = 0; i < n; i++) { s.pts[3 * i] += dx; s.pts[3 * i + 1] += dy; }
+        s.minX = minX + dx; s.maxX = maxX + dx; s.minY = minY + dy; s.maxY = maxY + dy;
+        return s;
+    }
+
+    /** True if at least half of the line lies inside the closed loop. */
+    boolean inside(Stroke loop) {
+        if (maxX < loop.minX || minX > loop.maxX || maxY < loop.minY || minY > loop.maxY) return false;
+        int in = 0;
+        for (int i = 0; i < n; i++) if (loop.encloses(pts[3 * i], pts[3 * i + 1])) in++;
+        return 2 * in >= n;
+    }
+
+    private boolean encloses(float x, float y) {
+        boolean in = false;
+        for (int i = 0, j = n - 1; i < n; j = i++) {
+            float yi = pts[3 * i + 1], yj = pts[3 * j + 1];
+            if ((yi > y) != (yj > y) && x < (pts[3 * j] - pts[3 * i]) * (y - yi) / (yj - yi) + pts[3 * i]) in = !in;
+        }
+        return in;
+    }
+
     /** True if the eraser moving from a to b passes within r of this line. */
     boolean hit(float ax, float ay, float bx, float by, float r) {
         if (Math.max(ax, bx) + r < minX || Math.min(ax, bx) - r > maxX
