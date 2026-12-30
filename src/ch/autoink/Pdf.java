@@ -30,7 +30,10 @@ final class Pdf {
             "mark: \"wrong\" underlines, \"circle\" circles, \"right\" ticks. It can be left out.",
             "say: short text. The app puts it in the nearest free place, never over the writing. Formulas in LaTeX between dollar",
             "   signs, every backslash doubled as always in JSON. Without \"at\" it goes below the last line.",
-            "draw: for a sketch, a list of lines [[x, y, x, y, ...], ...].",
+            "draw: for a sketch, a list of lines [[x, y, x, y, ...], ...]. What is said in the same answer keeps clear of it.",
+            "erase: beside \"marks\" or alone, takes away violet writing, never the person's. A list of boxes, or \"all\" for the whole note:",
+            "   {\"note\": 1798562403276, \"erase\": [[60, 185, 220, 40]], \"marks\": [...]}. It erases first, then writes the marks, so one",
+            "   answer can replace a remark. A line goes when its middle lies in a box; if nearly all of a remark goes, all of it goes.",
             "Violet writing on the notes is from Claude, all other colours are from the person."};
     volatile boolean answers;
 

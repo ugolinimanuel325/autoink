@@ -525,7 +525,7 @@ public class AppTest {
             Hand.Box b = h.write(t, 530 / Reply.SIZE, Reply.ROW / Reply.SIZE);
             ArrayList<Stroke> l = new ArrayList<>();
             for (float[] p : b.lines) { Stroke k = new Stroke(Look.CLAUDE); for (int i = 0; i < p.length; i += 2) k.add(30 + Reply.SIZE * p[i], y - Reply.SIZE * b.top + Reply.SIZE * p[i + 1], 1.1f); l.add(k); }
-            a.ink.add(l); y += Reply.SIZE * (b.bottom - b.top) + 12;
+            l.addAll(0, a.page.strokes); a.ink.put(l); y += Reply.SIZE * (b.bottom - b.top) + 12;
         }
         pass(300); shot("hand");
     }
@@ -553,6 +553,42 @@ public class AppTest {
         // the lasso takes a remark as one thing
         g = Stroke.together(a.page.strokes, count() - 1); float l = 1e9f, r = 0, u = 1e9f, d = 0; for (Stroke s : a.page.strokes.subList(g[0], g[1])) { l = Math.min(l, s.minX); r = Math.max(r, s.maxX); u = Math.min(u, s.minY); d = Math.max(d, s.maxY); }
         c.pause().stop().destroy(); settle(); start(); assertEquals(all, count()); assertTrue(a.page.strokes.get(count() - 1).claude());
+    }
+
+    static float[] around(List<Stroke> l) { float[] b = {1e9f, 1e9f, 0, 0}; for (Stroke s : l) { b[0] = Math.min(b[0], s.minX); b[1] = Math.min(b[1], s.minY); b[2] = Math.max(b[2], s.maxX); b[3] = Math.max(b[3], s.maxY); } return b; }
+    void answer(String s) throws Exception { java.lang.reflect.Method m = MainActivity.class.getDeclaredMethod("answer", org.json.JSONObject.class); m.setAccessible(true); m.invoke(a, json(s)); }
+
+    @Test public void claudeErasesOnlyItsOwn() throws Exception {
+        start(); drive(new File("/tmp/shots/erased.pdf")); pick(DRIVE);
+        a.pen(2); write(4, 160, 420, 90, 3); a.pen(0); write(40, 160, 600, 60, 5); pass(500);
+        List<Stroke> mine = new ArrayList<>(a.page.strokes); int own = count(); float end = around(mine)[3]; long edited = a.note.edited;
+        // a sketch close under the writing, and a remark in the same answer: the remark keeps clear of it
+        StringBuilder d = new StringBuilder(); for (int i = 0; i < 12; i++) d.append(i == 0 ? "" : ",").append(String.format(Locale.ROOT, "[%d,%f,%d,%f]", 100 + 8 * i, end + 50, 104 + 8 * i, end + 60));
+        for (int i = 0; i < 30; i++) d.append(String.format(Locale.ROOT, ",[60,%f,500,%f]", end + 100 + 4 * i, end + 100 + 4 * i));
+        answer("{`marks`: [{`say`: `The 1 stops at $f_g$ because of the Tiefpass. So it is a rectangle, and in time that is $\\frac{\\sin(2\\pi f_g t)}{\\pi t}$. Without the stop it would be $\\delta(t)$.`}, {`draw`: [" + d + "]}]}");
+        int[] g = Stroke.together(a.page.strokes, own), k = Stroke.together(a.page.strokes, g[1]); assertEquals(count(), k[1]); assertEquals(42, k[1] - k[0]); assertTrue(g[1] - g[0] > 40);
+        float[] said = around(a.page.strokes.subList(g[0], g[1]));
+        for (Stroke s : a.page.strokes.subList(k[0], k[1])) assertTrue("over the sketch", s.maxX < said[0] || s.minX > said[2] || s.maxY < said[1] || s.minY > said[3]);
+        pass(300); shot("erase-before"); int all = count();
+        // only the twelve short lines go, the rest of the sketch stays
+        answer(String.format(Locale.ROOT, "{`erase`: [[95, %f, 102, 16]]}", end + 47)); assertEquals(all - 12, count()); assertEquals(View.GONE, a.answerBar.getVisibility()); click("Undo"); assertEquals(all, count()); click("Redo"); assertEquals(all - 12, count());
+        // a box over everything: the person's ink stays, and it is the same as before
+        answer("{`erase`: [[0, 0, 595, 5000]]}"); assertEquals(mine, a.page.strokes); click("Undo"); assertEquals(all - 12, count());
+        // a box that misses the ends of a remark takes all of it, and the new one stands in its place, in one step for undo
+        g = Stroke.together(a.page.strokes, own); float w = said[2] - said[0];
+        answer(String.format(Locale.ROOT, "{`erase`: [%f, %f, %f, %f], `marks`: [{`say`: `Better.`}]}", said[0] + 0.06f * w, said[1], 0.88f * w, said[3] - said[1]));
+        assertEquals(30, a.page.strokes.subList(own, own + 30).size()); for (Stroke s : a.page.strokes.subList(own, own + 30)) assertEquals(440, s.maxX - s.minX, 1); assertTrue(count() < own + 30 + 15); assertEquals(mine, a.page.strokes.subList(0, own));
+        pass(300); shot("erase-after"); click("Undo"); assertEquals(all - 12, count()); click("Redo");
+        assertEquals("its own time stays", true, a.note.edited >= edited);
+        // an answer that cannot be read changes nothing
+        int n = count(); try { answer("{`erase`: `all`, `marks`: [{`draw`: [`x`]}]}"); fail(); } catch (java.lang.reflect.InvocationTargetException e) { } assertEquals(n, count());
+        // on a note that is closed
+        long first = a.note.id; a.newNote(null); line(PEN, 200, 600, 900, 620); answer("{`note`: " + first + ", `erase`: `all`}"); assertEquals(1, count()); assertEquals(View.GONE, a.answerBar.getVisibility());
+        a.openNote(a.shelf().find(first)); assertEquals(own, count()); for (Stroke s : a.page.strokes) assertFalse(s.claude());
+        // three remarks: when the middle one goes, the others stay two
+        answer("{`note`: " + first + ", `marks`: [{`say`: `one`}, {`say`: `two`}, {`say`: `three`}]}"); g = Stroke.together(a.page.strokes, own); k = Stroke.together(a.page.strokes, g[1]); float[] b = around(a.page.strokes.subList(k[0], k[1])); n = count();
+        answer(String.format(Locale.ROOT, "{`note`: %d, `erase`: [[%f, %f, %f, %f]]}", first, b[0], b[1], b[2] - b[0], b[3] - b[1])); assertEquals(n - (k[1] - k[0]), count()); assertEquals(g[1], Stroke.together(a.page.strokes, own)[1]);
+        assertTrue(new Stroke(0xfc7b3fb5).claude() && new Stroke(0xfd7b3fb5).claude() && !new Stroke(Look.HIGHLIGHT).claude() && !new Stroke(Look.PENS[1]).claude());
     }
 
     @Test public void answersArriveFromTheScript() throws Exception {

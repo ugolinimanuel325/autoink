@@ -15,7 +15,7 @@ What AutoInk should feel like, and the rules that keep it that way. Read this be
 7. **Plain words.** Short everyday words, the same word for the same thing everywhere: note, folder, desk, paper. A button says what it does. An error says what happened to the notes first, because that is the question people have.
 8. **What is written is never at risk.** What belongs to a note is kept by itself, also the date it was made and the last change. Ink is on the tablet a quarter of a second after the pen lifts. Undo works for everything on the paper. Only deleting a note asks first.
 
-9. **Claude is a guest on the paper.** It writes with a pen of its own: single violet lines, never a picture, a box or a bubble. It writes only when asked, only in free places, and never changes or covers what the person wrote. What it wrote is ink like all other: it can be moved, copied and undone, and one touch of the eraser takes a whole remark.
+9. **Claude is a guest on the paper.** It writes with a pen of its own: single violet lines, never a picture, a box or a bubble. It writes only when asked, only in free places, and never changes, covers or erases what the person wrote. It can erase only its own violet lines. What it wrote is ink like all other: it can be moved, copied and undone, and one touch of the eraser takes a whole remark.
 
 ## Look
 

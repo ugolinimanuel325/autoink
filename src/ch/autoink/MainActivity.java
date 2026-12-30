@@ -82,6 +82,11 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         else if (shelf.notes.isEmpty()) newNote(null);
         else showDesk(true);
         showState();
+        int version = Updater.installed(this);
+        if (prefs.getInt("version", 0) != version) { // the PDF says what this version can do
+            prefs.edit().putInt("version", version).apply();
+            if (prefs.getString("uri", null) != null) markDirty();
+        }
         if (prefs.getBoolean("dirty", false)) syncSoon();
         if ((getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) onNewIntent(getIntent());
     }
@@ -439,21 +444,19 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
         shelf.sort();
         final Shelf.Note n = Reply.note(j) != 0 ? shelf.find(Reply.note(j)) : shelf.notes.isEmpty() ? null : shelf.notes.get(0);
         if (n == null) { say("Claude answered on a note that is no longer here."); return; }
-        ArrayList<Stroke> more;
-        if (n == note) {
-            more = Reply.write(hand, j, page.strokes);
-            if (more.isEmpty()) return;
-            ink.add(more);
-        } else {
-            final Page p = disk.submit(new Callable<Page>() { public Page call() throws IOException { return store.load(n.id); } }).get();
-            more = Reply.write(hand, j, p.strokes);
-            if (more.isEmpty()) return;
-            p.strokes.addAll(more);
+        final Page p = n == note ? page : disk.submit(new Callable<Page>() { public Page call() throws IOException { return store.load(n.id); } }).get();
+        ArrayList<Stroke> all = Reply.keep(j, p.strokes), more = Reply.write(hand, j, all);
+        if (more.isEmpty() && all.size() == p.strokes.size()) return;
+        all.addAll(more);
+        if (n == note) ink.put(all);
+        else {
+            p.strokes = all;
             n.edited++;
             p.edited = n.edited;
             write(new Callable<Void>() { public Void call() throws IOException { store.savePage(p); return null; } });
             shelfChanged();
         }
+        if (more.isEmpty()) return; // it only erased, nothing to go and see
         float top = 1e9f, bottom = 0;
         for (Stroke s : more) { top = Math.min(top, s.minY); bottom = Math.max(bottom, s.maxY); }
         if (n == note && ink.sees(top, bottom)) return; // it can be seen, nothing to say

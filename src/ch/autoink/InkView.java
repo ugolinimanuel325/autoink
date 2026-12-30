@@ -104,11 +104,10 @@ final class InkView extends View {
         invalidate();
     }
 
-    /** Claude wrote something. One step for undo, and the time of the person's last change stays. */
-    void add(ArrayList<Stroke> more) {
+    /** Claude wrote or erased something. One step for undo, and the time of the person's last change stays. */
+    void put(ArrayList<Stroke> next) {
         long edited = page.edited;
-        ArrayList<Stroke> next = new ArrayList<Stroke>(page.strokes);
-        next.addAll(more);
+        if (!new HashSet<Stroke>(next).containsAll(selected)) unselect();
         page.change(next);
         page.edited = edited + 1;
         page.grow();

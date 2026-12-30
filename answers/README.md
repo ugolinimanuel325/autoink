@@ -26,4 +26,11 @@ A file of type `application/json` in the folder `Answers`, with any name:
 - `at`: x, y, width and height of the writing that is meant, in the numbers of the rulers in the PDF. The numbers on the left go on through all sheets of a note. A rough box is enough, it closes around the writing inside.
 - `mark`: `wrong` underlines, `circle` circles, `right` ticks.
 - `say`: short text for the nearest free place. Formulas in LaTeX between dollar signs, with every backslash doubled as always in JSON.
-- `draw`: for a sketch, a list of lines `[[x, y, x, y, ...], ...]`.
+- `draw`: for a sketch, a list of lines `[[x, y, x, y, ...], ...]`. What is said in the same answer keeps clear of it.
+- `erase`: beside `marks` or alone, takes away what Claude wrote earlier (version 2.3 and later). Either `"all"` for the whole note or a list of boxes:
+
+```json
+{"note": 1798562403276, "erase": [[60, 185, 220, 40]], "marks": [{"at": [60, 160, 200, 22], "say": "Better words"}]}
+```
+
+It erases first and then writes the marks, so one answer can replace a remark, and one undo brings the old one back. A line goes when its middle lies in a box and its ends reach at most 12 points out of it. If more than three quarters of a remark go, all of it goes. Only violet lines are ever erased, never the person's own ink.

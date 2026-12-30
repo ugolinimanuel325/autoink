@@ -16,8 +16,8 @@ final class Look {
     static final int INK = 0xff1b2a41, SOFT = 0xff5d6b80, LINE = 0xffd9e0e8, PAPER = 0xffffffff, DESK = 0xffe7ecf2,
             BLUE = 0xff2447b5, MARK = 0xffffe14d, WARN = 0xffb3261e, SQUARES = 0xffe9eef4,
             EMPTY = 0x80ffffff, DASHES = 0xffa9b5c4, BLUE_WASH = 0x142447b5, INK_WASH = 0x501b2a41;
-    /** Claude's pen. The alpha marks it: 253 and 252 take turns, so that one thing it wrote can be told from the next. */
-    static final int CLAUDE = 0xfd7b3fb5, CLAUDE_TOO = 0xfc7b3fb5, VIOLET = 0xff7b3fb5;
+    /** Claude's pen. The alpha 253 marks it, and the last three bits of the blue count, so that one thing it wrote can be told from the next. */
+    static final int CLAUDE = 0xfd7b3fb0, VIOLET = 0xff7b3fb5;
     /** The highlighter's ink. The alpha 254 marks it as such: it always lies under the writing. */
     static final int HIGHLIGHT = 0xfeffec6e;
     static final int[] PENS = {0xff111111, 0xff1a4fd0, 0xffd02020, 0xff0a8040};

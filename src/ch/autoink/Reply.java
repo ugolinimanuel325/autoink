@@ -8,6 +8,7 @@ import org.json.*;
  * {"note": 1767025300123, "marks": [{"at": [x, y, width, height], "mark": "wrong", "say": "text with $formulas$"}]}
  * Places are in the numbers of the rulers in the PDF. "mark" is wrong, right or circle, "draw" holds lines [x, y, x, y, ...].
  * What Claude says goes to the nearest free place, never over the writing.
+ * "erase": [[x, y, width, height], ...] or "all" takes away what Claude wrote there earlier, before the marks are written.
  */
 final class Reply {
     static final float SIZE = 9 / Hand.CAPITAL, ROW = 72 / 25.4f * 5; // capitals 9 points high, one row per 5 mm square
@@ -16,15 +17,21 @@ final class Reply {
     private final Hand hand;
     private final ArrayList<Stroke> page, out = new ArrayList<Stroke>();
     private final Room room;
-    private int color, number;
+    private int color = Look.CLAUDE | 7, number;
 
-    private Reply(Hand hand, ArrayList<Stroke> page) {
+    private Reply(Hand hand, ArrayList<Stroke> page, JSONArray marks) throws JSONException {
         this.hand = hand;
         this.page = page;
-        room = new Room(page);
-        // Lines written together have the same colour value, the next ones a slightly different one: see Stroke.together.
-        color = page.isEmpty() || page.get(page.size() - 1).color != Look.CLAUDE ? Look.CLAUDE : Look.CLAUDE_TOO;
+        for (Stroke s : page) if (s.claude()) color = s.color;
+        next();
+        // The sketches have a fixed place, so what is said has to keep clear of them, wherever they stand in the answer.
+        ArrayList<Stroke> taken = new ArrayList<Stroke>(page);
+        for (int i = 0; i < marks.length(); i++) sketch(marks.getJSONObject(i).optJSONArray("draw"), taken);
+        room = new Room(taken);
     }
+
+    /** Lines written together have the same colour value, the next ones a slightly different one: see Stroke.together. */
+    private void next() { color = Look.CLAUDE | (color + 1 & 7); }
 
     /** Which note is meant, 0 for the newest. */
     static long note(JSONObject answer) { return answer.optLong("note", 0); }
@@ -32,25 +39,49 @@ final class Reply {
     static JSONObject read(String text) throws JSONException { return new JSONObject(repair(text)); }
 
     static ArrayList<Stroke> write(Hand hand, JSONObject answer, ArrayList<Stroke> page) throws JSONException {
-        Reply r = new Reply(hand, page);
         JSONArray marks = answer.optJSONArray("marks");
-        for (int i = 0; marks != null && i < Math.min(60, marks.length()); i++) {
+        if (marks == null) return new ArrayList<Stroke>();
+        Reply r = new Reply(hand, page, marks);
+        for (int i = 0; i < Math.min(60, marks.length()); i++) {
             int before = r.out.size();
             r.mark(marks.getJSONObject(i));
-            if (r.out.size() > before) r.color = r.color == Look.CLAUDE ? Look.CLAUDE_TOO : Look.CLAUDE;
+            if (r.out.size() > before) r.next();
         }
         return r.out;
     }
 
-    private void mark(JSONObject m) throws JSONException {
-        JSONArray at = m.optJSONArray("at"), draw = m.optJSONArray("draw");
-        String mark = m.optString("mark", ""), say = m.optString("say", "").trim();
-        if (draw != null) for (int i = 0; i < Math.min(200, draw.length()); i++) {
-            JSONArray l = draw.getJSONArray(i);
-            float[] xy = new float[l.length() / 2 * 2];
-            for (int k = 0; k < xy.length; k++) xy[k] = (float) l.getDouble(k);
-            line(xy, 1, 0, 0, PEN);
+    /** What stays on the page after "erase". The person's own ink always stays. */
+    static ArrayList<Stroke> keep(JSONObject answer, ArrayList<Stroke> page) throws JSONException {
+        JSONArray boxes = answer.optJSONArray("erase");
+        boolean all = "all".equals(answer.optString("erase"));
+        if (boxes != null && boxes.length() == 4 && boxes.optJSONArray(0) == null) boxes = new JSONArray().put(boxes); // a single box
+        ArrayList<Stroke> left = new ArrayList<Stroke>(page.size());
+        for (int i = 0; i < page.size(); ) {
+            int[] g = Stroke.together(page, i);
+            ArrayList<Stroke> stay = new ArrayList<Stroke>();
+            for (Stroke s : page.subList(g[0], g[1])) if (!s.claude() || !all && !in(s, boxes)) stay.add(s);
+            // A rough box may miss the ends of a remark. If nearly all of it goes, the rest goes as well.
+            if (!page.get(i).claude() || 4 * stay.size() > g[1] - g[0]) left.addAll(stay);
+            i = g[1];
         }
+        return left;
+    }
+
+    /** The middle of the line lies in one of the boxes, and its ends at most a little outside. */
+    private static boolean in(Stroke s, JSONArray boxes) throws JSONException {
+        for (int i = 0; boxes != null && i < boxes.length(); i++) {
+            JSONArray b = boxes.getJSONArray(i);
+            float l = (float) b.getDouble(0), t = (float) b.getDouble(1), r = l + (float) b.getDouble(2), d = t + (float) b.getDouble(3);
+            float x = (s.minX + s.maxX) / 2, y = (s.minY + s.maxY) / 2;
+            if (x >= l && x <= r && y >= t && y <= d && s.minX > l - 12 && s.maxX < r + 12 && s.minY > t - 12 && s.maxY < d + 12) return true;
+        }
+        return false;
+    }
+
+    private void mark(JSONObject m) throws JSONException {
+        JSONArray at = m.optJSONArray("at");
+        String mark = m.optString("mark", ""), say = m.optString("say", "").trim();
+        sketch(m.optJSONArray("draw"), out);
         float[] b;
         if (at != null && at.length() >= 2) {
             float x = (float) at.getDouble(0), y = (float) at.getDouble(1), w = (float) at.optDouble(2, 0), h = (float) at.optDouble(3, 0);
@@ -81,11 +112,22 @@ final class Reply {
 
     // ---- what it writes
 
-    private void line(float[] xy, float k, float x, float y, float width) {
+    private void sketch(JSONArray draw, ArrayList<Stroke> to) throws JSONException {
+        for (int i = 0; draw != null && i < Math.min(1000, draw.length()); i++) {
+            JSONArray l = draw.getJSONArray(i);
+            float[] xy = new float[l.length() / 2 * 2];
+            for (int k = 0; k < xy.length; k++) xy[k] = (float) l.getDouble(k);
+            line(xy, 1, 0, 0, PEN, to);
+        }
+    }
+
+    private void line(float[] xy, float k, float x, float y, float width) { line(xy, k, x, y, width, out); }
+
+    private void line(float[] xy, float k, float x, float y, float width, ArrayList<Stroke> to) {
         Stroke s = new Stroke(color);
         for (int i = 0; i + 1 < xy.length; i += 2)
             s.add(Math.max(0, Math.min(Page.W, k * xy[i] + x)), Math.max(0, Math.min(100000, k * xy[i + 1] + y)), width);
-        if (s.n > 0 && out.size() < 6000) out.add(s);
+        if (s.n > 0 && out.size() < 6000) to.add(s);
     }
 
     private void underline(float[] b) {

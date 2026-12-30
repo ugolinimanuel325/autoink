@@ -46,7 +46,7 @@ final class Stroke {
     boolean marker() { return color >>> 24 == 254; }
 
     /** Written by Claude. */
-    boolean claude() { return color == Look.CLAUDE || color == Look.CLAUDE_TOO; }
+    boolean claude() { return (color | 0x01000007) == (Look.CLAUDE | 7); } // up to 2.2.1 the alpha was 252 at times
 
     /** Everything Claude wrote in one go with line i: from the first to behind the last. For the person's own ink only the line itself. */
     static int[] together(List<Stroke> l, int i) {
