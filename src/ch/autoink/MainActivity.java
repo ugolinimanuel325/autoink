@@ -194,6 +194,7 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
     // ---- saving on the tablet
 
     @Override public void penDown() {
+        ui.removeCallbacks(backTask);
         active = SystemClock.uptimeMillis();
         if (localError == null) slips(false);
         ui.removeCallbacks(syncTask);
@@ -609,12 +610,24 @@ public final class MainActivity extends Activity implements InkView.Listener, Li
     void pen(int which) {
         ink.finish(false);
         ink.unselect();
+        ui.removeCallbacks(backTask);
+        ink.wiped = false;
+        if (which == ERASER && tool != ERASER) before = tool;
         tool = which;
         ink.eraser = which == ERASER;
         ink.lasso = which == LASSO;
         if (which >= 0) ink.color = which == HIGHLIGHTER ? Look.HIGHLIGHT : Look.PENS[which];
         for (int i = 0; i < 7; i++) Look.chosen(tools[i], i == (which >= 0 ? which : which == ERASER ? 5 : 6));
         selection();
+    }
+
+    private int before; // the tool that was in the hand before the eraser
+    private final Runnable backTask = new Runnable() { public void run() { if (tool == ERASER) pen(before); } };
+
+    /** After erasing, the last tool comes back by itself. The short wait leaves time to erase the next word. */
+    @Override public void erased() {
+        ui.removeCallbacks(backTask);
+        if (tool == ERASER) ui.postDelayed(backTask, 600);
     }
 
     /** The small bar over the page offers only what is possible now. */

@@ -10,11 +10,12 @@ import java.util.*;
 
 /** The paper. The pen writes, fingers move and zoom. */
 final class InkView extends View {
-    interface Listener { void changed(); void penDown(); void selection(); }
+    interface Listener { void changed(); void penDown(); void selection(); void erased(); }
 
     Listener listener;
     int color = Look.PENS[0];
     boolean eraser, lasso, fingerDraws, plain;
+    boolean wiped;                           // the eraser has taken something since it was chosen
 
     private Page page = new Page(0);
     private float scale, tx, ty;             // page points to screen pixels
@@ -78,9 +79,13 @@ final class InkView extends View {
             page.grow();
             tiles.update(next);
             listener.changed();
-        } else if (erasing && erased != null) {
-            page.change(erased);
-            listener.changed();
+        } else if (erasing) {
+            if (erased != null) {
+                page.change(erased);
+                wiped = true;
+                listener.changed();
+            }
+            if (wiped) listener.erased();
         } else if (loop != null) {
             ArrayList<Stroke> caught = new ArrayList<Stroke>();
             boolean tap = loop.n < 3 || Math.max(loop.maxX - loop.minX, loop.maxY - loop.minY) * scale < 30;

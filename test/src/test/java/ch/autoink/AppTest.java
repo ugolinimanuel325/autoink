@@ -131,6 +131,19 @@ public class AppTest {
         assertEquals("standard pen button erases", 0, count());
         pass(500); c.pause().stop().destroy(); settle(); start(); assertEquals(0, count());
     }
+    @Test public void theLastToolComesBackAfterErasing() {
+        start(); for (int i = 0; i < 4; i++) line(PEN, 100, 400 + 200 * i, 900, 400 + 200 * i);
+        click("Red pen"); click("Eraser"); line(PEN, 1200, 300, 1300, 340); pass(2000); assertTrue("it has erased nothing yet", a.ink.eraser); assertEquals(4, count());
+        line(PEN, 500, 350, 520, 450); assertEquals(3, count()); pass(300); assertTrue("time for the next word", a.ink.eraser);
+        line(PEN, 500, 550, 520, 650); assertEquals(2, count()); pass(300); line(PEN, 1200, 300, 1300, 340); assertTrue(a.ink.eraser); pass(700); assertFalse(a.ink.eraser);
+        line(PEN, 100, 1500, 900, 1500); assertEquals(3, count()); assertEquals(Look.PENS[2], a.page.strokes.get(2).color);
+        click("Undo"); click("Undo"); assertEquals("undo brings the word back", 3, count());
+        // choosing something else in between counts
+        click("Eraser"); line(PEN, 500, 350, 520, 450); line(PEN, 500, 750, 520, 850); click("Blue pen"); pass(2000); line(PEN, 100, 1700, 900, 1700); assertEquals(Look.PENS[1], a.page.strokes.get(count() - 1).color);
+        // a long stroke of the eraser is never cut off
+        click("Highlighter"); click("Eraser"); int n = count(); line(PEN, 500, 950, 520, 1050); assertEquals(n - 1, count()); pass(400); ev(0, PEN, 0, .5f, 1200, 300); pass(3000); assertTrue(a.ink.eraser); ev(1, PEN, 0, 0, 1200, 300); pass(700);
+        line(PEN, 100, 1900, 900, 1900); assertEquals(Look.HIGHLIGHT, a.page.strokes.get(count() - 1).color);
+    }
     void click(String d) { pass(20); for (View v : views()) if (d.equals(v.getContentDescription())) { v.performClick(); return; } fail(d); }
 
     @Test public void fingersMoveAndDoNotDraw() throws Exception {

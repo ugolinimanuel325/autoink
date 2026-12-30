@@ -1,4 +1,4 @@
-9
-2.3
-09510f81d2c3bec48f988c715e7873c8a6f0140c6202dc2ad137b988b4321172
-Claude can now erase its own violet writing and replace it. Your ink is never touched. What it writes keeps clear of its own sketches.
+10
+2.4
+73744cbddcfbe203a3c8e026ef5c7eda7165dbdd57b91eb1cc3fef0d8259fb82
+After erasing, your last pen comes back by itself. Claude can erase its own violet writing, never your ink.
